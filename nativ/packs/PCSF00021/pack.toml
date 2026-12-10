@@ -1,0 +1,23 @@
+# LittleBigPlanet PlayStation Vita (PCSF00021, EU). Only facts about the game (the format: pipeline/packconf.py).
+NAME = "LittleBigPlanet PS Vita"
+TIER = "experimental"
+# the European version's own, in text and in voice (gamedata/audio/<language>/vita_voice_lang.fsb)
+LANGUAGES = "english_us french german italian spanish portuguese_pt dutch russian polish swedish danish norwegian finnish"
+REGION = "EU"
+MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libscemp4"
+# RECOMP_DRM_OWNED_ONLY=1: sceAppUtilDrmOpen fails for add-ons that are not installed. Told every add-on was owned, the
+# game went to open 95 LBPDLC packs' .edat files at boot (runtime/core/apputil.c).
+RUN_ENV = "RECOMP_DRM_OWNED_ONLY=1"
+
+# EP9000-PCSF00021_00-LITTLEBIGPLANETV, the game as installed (1.00): boots, plays its intro film and the opening level (2026-12-10)
+[versions."1.00"]
+sha256 = "9ffbc19b8ff450c6ddce9bf459f469efdef1fc01a4976c0ebd8b70e433094256"
+status = "supported"
+
+# the 1.22 update (EP9000-PCSF00021_00-LITTLEBIGPLANETV-A0122-V0100, the last one Sony put out), played over the game
+[versions."1.22"]
+sha256 = "5e5ee06f7c91ab74d9b1da9a3e87958ca05c2ed6e3571f9bd6929f621a586655"
+status = "supported"
+# the "Skip the talking" setting (packs/PCSF00021/hooks.c)
+HOOKS = "0x81083b3a:lbp_cutscene 0x81066ee6:lbp_bubble"
+IHOOKS = "0x8101f38a:lbp_film"

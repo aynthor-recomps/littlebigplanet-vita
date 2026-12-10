@@ -1,0 +1,24 @@
+package org.projectnativ.thor;
+
+/* The runtime's side of the AYN Thor layer (runtime/platform/thor_bridge.c, in libmain). */
+public final class ThorBridge {
+    private ThorBridge() {}
+    /* a finger on the felt pad: the Vita's rear panel, x and y 0-1 across it */
+    public static native void rearTouch(int id, float x, float y, boolean down);
+    public static native int getInt(String key, int def);
+    public static native void setInt(String key, int value);
+    public static native String getString(String key, String def);
+    public static native void setString(String key, String value);
+    public static native float getFloat(String key, float def);
+    public static native void setFloat(String key, float value);
+    public static native void setRenderScale(int n);
+    public static native int renderScale();
+    public static native void setFps(boolean on);
+    public static native boolean fps();
+    public static native void setPaused(boolean on);
+
+    /* the calls before libmain is loaded (or on a build without it) do nothing rather than crash the app */
+    static boolean ready() {
+        try { getInt("thor_l2_rear", 1); return true; } catch (UnsatisfiedLinkError e) { return false; }
+    }
+}

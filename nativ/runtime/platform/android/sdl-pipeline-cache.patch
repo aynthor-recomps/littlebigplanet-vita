@@ -1,0 +1,114 @@
+diff -ru a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c	2026-12-10 19:48:24
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c	2026-12-10 19:49:04
+@@ -1121,6 +1121,7 @@
+     VkPhysicalDeviceProperties2KHR physicalDeviceProperties;
+     VkPhysicalDeviceDriverPropertiesKHR physicalDeviceDriverProperties;
+     VkDevice logicalDevice;
++    VkPipelineCache pipelineCache; // kept in the file the hint SDL_VULKAN_PIPELINE_CACHE names
+     Uint8 integratedMemoryNotification;
+     Uint8 outOfDeviceLocalMemoryWarning;
+     Uint8 outofBARMemoryWarning;
+@@ -4979,6 +4980,60 @@
+     return true;
+ }
+ 
++// The pipeline cache, kept between runs. The hint "SDL_VULKAN_PIPELINE_CACHE" names its file, read as the device is made;
++// setting the hint "SDL_VULKAN_PIPELINE_CACHE_SAVE" (to anything new) writes it, on the thread that sets it.
++static void SDLCALL VULKAN_INTERNAL_SavePipelineCache(void *userdata, const char *name, const char *oldValue, const char *newValue)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)userdata;
++    const char *path = SDL_GetHint("SDL_VULKAN_PIPELINE_CACHE");
++    size_t size = 0;
++    void *data;
++    char *tmp = NULL;
++
++    if (!path || !newValue || renderer->pipelineCache == VK_NULL_HANDLE ||
++        renderer->vkGetPipelineCacheData(renderer->logicalDevice, renderer->pipelineCache, &size, NULL) != VK_SUCCESS || !size) {
++        return;
++    }
++    size += size / 4 + 65536; // pipelines made meanwhile
++    data = SDL_malloc(size);
++    if (!data) {
++        return;
++    }
++    if (renderer->vkGetPipelineCacheData(renderer->logicalDevice, renderer->pipelineCache, &size, data) == VK_SUCCESS &&
++        SDL_asprintf(&tmp, "%s.tmp", path) > 0) {
++        if (SDL_SaveFile(tmp, data, size)) { // whole, or not at all
++            SDL_RenamePath(tmp, path);
++        }
++        SDL_free(tmp);
++    }
++    SDL_free(data);
++}
++
++static void VULKAN_INTERNAL_LoadPipelineCache(VulkanRenderer *renderer)
++{
++    const char *path = SDL_GetHint("SDL_VULKAN_PIPELINE_CACHE");
++    VkPipelineCacheCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
++    size_t size = 0;
++    void *data;
++
++    renderer->pipelineCache = VK_NULL_HANDLE;
++    if (!path || !*path) {
++        return;
++    }
++    data = SDL_LoadFile(path, &size);
++    info.pInitialData = size ? data : NULL;
++    info.initialDataSize = size; // another driver's data is refused by the driver, from its header
++    if (renderer->vkCreatePipelineCache(renderer->logicalDevice, &info, NULL, &renderer->pipelineCache) != VK_SUCCESS) {
++        info.pInitialData = NULL;
++        info.initialDataSize = 0;
++        if (renderer->vkCreatePipelineCache(renderer->logicalDevice, &info, NULL, &renderer->pipelineCache) != VK_SUCCESS) {
++            renderer->pipelineCache = VK_NULL_HANDLE;
++        }
++    }
++    SDL_free(data);
++    SDL_AddHintCallback("SDL_VULKAN_PIPELINE_CACHE_SAVE", VULKAN_INTERNAL_SavePipelineCache, renderer);
++}
++
+ static void VULKAN_DestroyDevice(
+     SDL_GPUDevice *device)
+ {
+@@ -5075,6 +5130,11 @@
+     SDL_DestroyMutex(renderer->descriptorSetLayoutFetchLock);
+     SDL_DestroyMutex(renderer->windowLock);
+ 
++    if (renderer->pipelineCache != VK_NULL_HANDLE) {
++        SDL_RemoveHintCallback("SDL_VULKAN_PIPELINE_CACHE_SAVE", VULKAN_INTERNAL_SavePipelineCache, renderer);
++        renderer->vkDestroyPipelineCache(renderer->logicalDevice, renderer->pipelineCache, NULL);
++    }
++
+     renderer->vkDestroyDevice(renderer->logicalDevice, NULL);
+     renderer->vkDestroyInstance(renderer->instance, NULL);
+ 
+@@ -6623,10 +6683,9 @@
+     vkPipelineCreateInfo.basePipelineHandle = VK_NULL_HANDLE;
+     vkPipelineCreateInfo.basePipelineIndex = 0;
+ 
+-    // TODO: enable pipeline caching
+     vulkanResult = renderer->vkCreateGraphicsPipelines(
+         renderer->logicalDevice,
+-        VK_NULL_HANDLE,
++        renderer->pipelineCache,
+         1,
+         &vkPipelineCreateInfo,
+         NULL,
+@@ -6761,7 +6820,7 @@
+ 
+     vulkanResult = renderer->vkCreateComputePipelines(
+         renderer->logicalDevice,
+-        (VkPipelineCache)VK_NULL_HANDLE,
++        renderer->pipelineCache,
+         1,
+         &vkShaderCreateInfo,
+         NULL,
+@@ -12907,6 +12966,8 @@
+         SDL_Vulkan_UnloadLibrary();
+         return NULL;
+     }
++
++    VULKAN_INTERNAL_LoadPipelineCache(renderer);
+ 
+     // FIXME: just move this into this function
+     result = (SDL_GPUDevice *)SDL_calloc(1, sizeof(SDL_GPUDevice));

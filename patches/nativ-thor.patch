@@ -1,0 +1,1511 @@
+diff --git a/.gitignore b/.gitignore
+index 0d7c3d1..6a76932 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -16,3 +16,6 @@ launcher/obj_win/
+ # kept on each machine, not shared: plans that aren't the project's yet, and this machine's defaults for the dev scripts
+ docs/android.md
+ dev/local.env
++# Android: the APK build and the debug key it is signed with
++android/build/
++android/debug.keystore
+diff --git a/pipeline/vitarecomp.py b/pipeline/vitarecomp.py
+index 8251161..0636797 100644
+--- a/pipeline/vitarecomp.py
++++ b/pipeline/vitarecomp.py
+@@ -490,6 +490,10 @@ class Game:
+         if self.windows:
+             self.TD += "_win"; self.EXE += ".exe"
+             if not WINDOWS: self.RUNNER = (ENV.get("WINE") or "wine").split()
++        # TARGET=android: build makes <game>_<bin>.so, the shared object SDLActivity loads as libmain.so (runtime/build.py);
++        # it is packaged into an APK, not run here
++        self.android = ENV.get("TARGET") == "android"
++        if self.android: self.TD += "_android"; self.EXE += ".so"
+         # MODULES="libc ...": modules recompiled and loaded with the game, each at its own base from
+         # 0x88000000; imports resolve to their exports. A name is the game's own sce_module/<name>.suprx
+         # when it ships one, else the firmware's (dump/decrypted/us or sys/external: libgxm_es4, ...)
+diff --git a/runtime/audio/ngs.c b/runtime/audio/ngs.c
+index 38ca1d6..99858c0 100644
+--- a/runtime/audio/ngs.c
++++ b/runtime/audio/ngs.c
+@@ -434,12 +434,14 @@ static int vo_log_on(void) { return vo_log_level() != 0; }
+ static void vo_chain(char *out, size_t n) {
+ 	out[0] = 0;
+ #ifndef _WIN32
++#if !defined(__ANDROID__)
+ 	void *pc[96]; const int k = backtrace(pc, 96); size_t at = 0; int m = 0;
+ 	for (int i = 0; i < k && m < 24 && at < n; i++) {
+ 		Dl_info di; if (!dladdr(pc[i], &di) || !di.dli_sname || strncmp(di.dli_sname, "fn_", 3)) continue;
+ 		at += (size_t)snprintf(out + at, n - at, "%s%s", m++ ? " < " : "", di.dli_sname + 3);
+ 	}
+ #endif
++#endif
+ }
+ /* for a pack's hooks (Killzone's kz_strm_api): the game's call chain as the "vo:" lines give it */
+ void ngs_chain(char *out, size_t n) { vo_chain(out, n); }
+diff --git a/runtime/build.py b/runtime/build.py
+index aa2039a..8ccda5f 100644
+--- a/runtime/build.py
++++ b/runtime/build.py
+@@ -144,6 +144,7 @@ def main(argv):
+     BASE = os.path.abspath(argv[0]); OUT = os.path.abspath(argv[1])
+     mods = argv[2:] or (ENV.get("RECOMP_MODULE_BASES") or "").split()
+     WIN = HOSTED_WINDOWS or ENV.get("TARGET") == "windows"
++    AND = ENV.get("TARGET") == "android"
+     PROFILE, VERIFY = ENV.get("PROFILE"), ENV.get("VERIFY")
+     # RECOMP_CPU: the processor the code is compiled for. native (the default when a machine builds for itself): its own,
+     # every instruction it has. Each player compiles their own copy, so nothing has to run anywhere else; on x86-64 the
+@@ -153,17 +154,19 @@ def main(argv):
+     # RECOMP_CFLAGS: more code generation flags (experiments: -O3, -flto=thin). Each set keeps its own objects.
+     # The objects are kept per processor, by the name the compiler resolves native to (apple-m4, znver5): an install moved
+     # to another machine rebuilds rather than running instructions its processor may not have.
+-    cross = WIN and not HOSTED_WINDOWS
++    cross = (WIN or AND) and not HOSTED_WINDOWS
+     cpu = "generic" if cross else (ENV.get("RECOMP_CPU") or "native")
+     machine = platform.machine().lower()
+     CPUFLAGS = [] if cpu == "generic" else [("-mcpu=" if machine in ("arm64", "aarch64") else "-march=") + cpu]
+     extra = (ENV.get("RECOMP_CFLAGS") or "").split()
+     FLAGS = ["-O2", "-ffp-contract=off"] + CPUFLAGS + extra + ["-w"] + INCLUDES
+-    PLATFORM = [part("platform_posix")]
++    PLATFORM = [part("platform_posix")] + ([part("thor_bridge")] if AND else [])   # (the AYN Thor app's calls into the runtime: Android only)
++    AND_AVCODEC = []
++    AND_SPVOPT = []
+     exe = ".exe" if HOSTED_WINDOWS else ""
+     CC, CXX = ENV.get("CC"), ENV.get("CXX")
+     LT = None if WIN or DARWIN else (ENV.get("ATIV_LINUX_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "bin", "cc"))), None))
+-    MT = (ENV.get("ATIV_MAC_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "SDL3", "lib", "libSDL3.0.dylib"))), None)) if DARWIN and not WIN else None
++    MT = (ENV.get("ATIV_MAC_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isfile(os.path.join(d, "SDL3", "lib", "libSDL3.0.dylib"))), None)) if DARWIN and not WIN and not AND else None
+     if WIN:
+         # (an install's own, beside the tools -- <root>/toolchain -- else the developer's)
+         WT = ENV.get("ATIV_WIN_TOOLCHAIN") or next((d for d in (os.path.join(ROOT, "toolchain"),) if os.path.isdir(d)), os.path.join(os.path.expanduser("~"), "toolchains", "ativ-win"))
+@@ -179,6 +182,32 @@ def main(argv):
+         OUT = OUT.removesuffix(".exe") + ".exe"
+         sdl_cflags = ["-I" + os.path.join(SDLW, "include")]
+         sdl_libs = [os.path.join(SDLW, "lib", "libSDL3.dll.a")]   # (the import library by path: links under -static too)
++    elif AND:
++        # Android: the NDK's clang, and SDL3 built for it by runtime/platform/android/setup-toolchain.sh. The result is the
++        # shared object SDL's SDLActivity loads (libmain.so) and calls SDL_main in; the APK beside it carries libSDL3.so.
++        NDK = ENV.get("ANDROID_NDK_HOME") or ENV.get("ANDROID_NDK_ROOT") or ""
++        if not NDK or not os.path.isdir(NDK): die("TARGET=android needs ANDROID_NDK_HOME (the NDK's folder)")
++        ndk_host = "darwin-x86_64" if DARWIN else "linux-x86_64"
++        api = ENV.get("ANDROID_API") or "26"
++        tc = os.path.join(NDK, "toolchains", "llvm", "prebuilt", ndk_host, "bin")
++        cc = os.path.join(tc, f"aarch64-linux-android{api}-clang")
++        if not os.path.isfile(cc): die(f"no NDK clang at {cc}: ANDROID_NDK_HOME points at the NDK's folder")
++        if VERIFY or PROFILE: die("VERIFY/PROFILE builds: macOS and Linux only")
++        AT = ENV.get("ATIV_ANDROID_TOOLCHAIN") or (os.path.join(os.path.expanduser("~"), "Library", "Android", "sdk", "sdl3-android") if DARWIN else os.path.join(os.path.expanduser("~"), "Android", "Sdk", "sdl3-android"))
++        if not os.path.isfile(os.path.join(AT, "lib", "libSDL3.so")): die(f"no Android SDL3 at {AT}: run runtime/platform/android/setup-toolchain.sh")
++        CC, CXX = cc, os.path.join(tc, f"aarch64-linux-android{api}-clang++")
++        FLAGS += ["-fPIC", "-D__ANDROID__", "-DANDROID", "-I", os.path.join(AT, "include")]
++        sdl_cflags = ["-I" + os.path.join(AT, "include")]
++        sdl_libs = ["-L" + os.path.join(AT, "lib"), "-lSDL3"]
++        OUT = OUT.removesuffix(".so") + ".so"
++        # FFmpeg for Android (AAC and H.264 decoders, static): runtime/platform/android/setup-toolchain.sh or
++        # ATIV_ANDROID_FFMPEG. Without it movies and their sound stay on the "decoder unavailable" path.
++        ff = ENV.get("ATIV_ANDROID_FFMPEG") or (os.path.join(os.path.expanduser("~"), "Library", "Android", "sdk", "ffmpeg-android", "arm64") if DARWIN else os.path.join(os.path.expanduser("~"), "Android", "Sdk", "ffmpeg-android", "arm64"))
++        if os.path.isfile(os.path.join(ff, "lib", "libavcodec.a")) and os.path.isfile(os.path.join(ff, "lib", "libavutil.a")):
++            AND_AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(ff, "include"), os.path.join(ff, "lib", "libavcodec.a"), os.path.join(ff, "lib", "libavutil.a")]
++        # SPIRV-Tools' optimizer: runtime/platform/android/build-spirv-opt.sh. Without it a shader goes to the driver as translated
++        so = ENV.get("ATIV_ANDROID_SPIRV_OPT") or os.path.join(os.path.dirname(os.path.abspath(AT)), "spirv-opt-android")
++        if os.path.isfile(os.path.join(so, "lib", "libspvopt.a")): AND_SPVOPT = ["-DRECOMP_SPIRV_OPT", os.path.join(so, "lib", "libspvopt.a")]
+     elif LT:
+         if not os.path.isfile(os.path.join(LT, "bin", "cc")): die(f"no Linux toolchain at {LT}: run runtime/platform/linux/setup-toolchain.sh")
+         if VERIFY or PROFILE: die("VERIFY/PROFILE builds: the machine's own compiler (no ATIV_LINUX_TOOLCHAIN)")
+@@ -199,7 +228,7 @@ def main(argv):
+     CXX = CXX or ("clang++" if shutil.which("clang++") else "c++")
+     tag = "" if not CPUFLAGS else "_" + (resolved_cpu(CC, CPUFLAGS[0]) if cpu == "native" else cpu)
+     if extra: tag += "_" + hashlib.sha1(" ".join(extra).encode()).hexdigest()[:8]
+-    OBJ = os.path.join(os.path.dirname(BASE), "obj" + ("_prof" if PROFILE else "") + ("_verify" if VERIFY else "") + ("_win" if WIN else "") + ("_lt" if LT else "") + ("_mt" if MT else "") + tag)
++    OBJ = os.path.join(os.path.dirname(BASE), "obj" + ("_prof" if PROFILE else "") + ("_verify" if VERIFY else "") + ("_win" if WIN else "") + ("_and" if AND else "") + ("_lt" if LT else "") + ("_mt" if MT else "") + tag)
+     os.makedirs(OBJ, exist_ok=True)
+     # PROFILE=1: compile the guest code with its per-instruction hook (the host's profiler); objects in obj_prof/
+     if PROFILE: FLAGS.append("-DRECOMP_TRACE")
+@@ -246,6 +275,7 @@ def main(argv):
+     IMGUI = os.path.join(ROOT, "third_party", "imgui"); IMGUIOBJ = os.path.join(OBJ, "imgui"); os.makedirs(IMGUIOBJ, exist_ok=True)
+     CXXFLAGS = ["-O2", "-std=c++17", "-w", "-I", IMGUI, "-I", os.path.join(IMGUI, "backends")] + INCLUDES + sdl_cflags
+     if WIN: CXXFLAGS += ["-D_FILE_OFFSET_BITS=64", "-include", os.path.join(RT, "platform", "win32_compat.h")]
++    if AND: CXXFLAGS += ["-fPIC"]
+     imgui_srcs = [os.path.join(IMGUI, f) for f in ("imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", os.path.join("backends", "imgui_impl_sdl3.cpp"), os.path.join("backends", "imgui_impl_sdlgpu3.cpp"))] + [os.path.join(RT, "ui", "overlay.cpp")]
+     # the touch card's input icons (third_party/kenney-prompts/prompts.png) as bytes overlay.cpp includes: a game's binary
+     # carries them, wherever it runs from
+@@ -299,7 +329,7 @@ def main(argv):
+         FLAGS.append("-DRECOMP_SPIRV_CROSS")
+         SPIRV_CROSS += [os.path.join(RT, "gfx", "mtl_archive.m"), "-framework", "Metal", "-framework", "Foundation"]
+         FLAGS.append("-DRECOMP_MTL_ARCHIVE")
+-    elif not WIN and DARWIN and not MT and pkg_exists("spirv-cross-c"):   # (a Windows build from a Mac: Vulkan's SPIR-V, no Metal)
++    elif not WIN and not AND and DARWIN and not MT and pkg_exists("spirv-cross-c"):   # (a Windows build from a Mac: Vulkan's SPIR-V, no Metal)
+         # pkg-config only has a .pc for the C shim (spirv-cross-c); the backends it calls into
+         # (MSL/GLSL/HLSL/reflect/core/util/cpp) are separate static libs Homebrew doesn't give a .pc
+         # for, so link them explicitly, in dependency order, from the same lib dir. It's a C++ library
+@@ -313,7 +343,7 @@ def main(argv):
+         FLAGS.append("-DRECOMP_MTL_ARCHIVE")
+     # overlay.cpp + Dear ImGui are C++: cc (clang) won't pull its runtime in for object files alone, the
+     # same reasoning as the spirv-cross block's own comment above
+-    CXXLIB = ["-lc++"] if DARWIN or WIN or LT else ["-lstdc++"]   # (zig's libc++ for the install's toolchain)
++    CXXLIB = ["-lc++_shared"] if AND else (["-lc++"] if DARWIN or WIN or LT else ["-lstdc++"])   # (zig's libc++ for the install's toolchain)
+     # libavcodec (FFmpeg): the H.264 decoder behind sceAvcdec* (video.c) and the AAC and MP3 ones behind sceAudiodec* (audiodec.c) -- linked where pkg-config finds it
+     # (Homebrew's ffmpeg, a Linux distribution's libavcodec-dev); without it movies fail to start, as before
+     AVCODEC = []
+@@ -321,20 +351,22 @@ def main(argv):
+         if os.path.isfile(os.path.join(LT, "ffmpeg", "lib", "libavcodec.a")): AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(LT, "ffmpeg", "include"), os.path.join(LT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(LT, "ffmpeg", "lib", "libavutil.a")]
+     elif MT:   # the Mac toolchain's static FFmpeg (H.264, AAC, MP3)
+         if os.path.isfile(os.path.join(MT, "ffmpeg", "lib", "libavcodec.a")): AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(MT, "ffmpeg", "include"), os.path.join(MT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(MT, "ffmpeg", "lib", "libavutil.a")]
+-    elif not WIN and pkg_exists("libavcodec", "libavutil"):
++    elif not WIN and not AND and pkg_exists("libavcodec", "libavutil"):
+         AVCODEC = ["-DRECOMP_AVCODEC"] + out_of(["pkg-config", "--cflags", "--libs", "libavcodec", "libavutil"])
+     elif WIN and os.path.isfile(os.path.join(WT, "ffmpeg", "lib", "libavcodec.a")):   # Windows: the toolchain's static FFmpeg (H.264, AAC, MP3) (runtime/platform/win/setup-toolchain.sh)
+         AVCODEC = ["-DRECOMP_AVCODEC", "-I" + os.path.join(WT, "ffmpeg", "include"), os.path.join(WT, "ffmpeg", "lib", "libavcodec.a"), os.path.join(WT, "ffmpeg", "lib", "libavutil.a"), "-lole32", "-luser32", "-lbcrypt"]
++    if AND: AVCODEC = AND_AVCODEC + AND_SPVOPT
+     # libcurl: SceHttp (http.c) -- a game's HTTPS to its own (or a community) server; without it the HTTP calls stay stubs
+-    CURL = ["-DRECOMP_CURL"] + out_of(["pkg-config", "--cflags", "--libs", "libcurl"]) if not WIN and not LT and not MT and pkg_exists("libcurl") else []   # (none in the Linux install's toolchain: stubs, as on Windows)
++    CURL = ["-DRECOMP_CURL"] + out_of(["pkg-config", "--cflags", "--libs", "libcurl"]) if not WIN and not LT and not MT and not AND and pkg_exists("libcurl") else []   # (none in the Linux install's toolchain: stubs, as on Windows)
+     if MT: CURL = ["-DRECOMP_CURL", "-lcurl"]   # (macOS's own libcurl, its headers in the SDK)
+     LIBS = ["-lm", "-lpthread", os.path.join(LT, "zlib", "lib", "libz.a") if LT else "-lz", "-ldl"]
+     if WIN: LIBS = ["-L" + os.path.join(WT, "zlib", "lib"), "-lz", "-lpthread", "-lwinmm", "-lws2_32", "-static", "-Wl,--error-limit=0"]   # (ws2_32: net.c's sockets)   # Windows: libc++, libunwind and winpthreads linked in -- only SDL3.dll ships beside the .exe
++    if AND: LIBS = ["-lm", "-lz", "-ldl", "-llog", "-landroid", "-lvulkan"]   # (bionic has the threads and librt in libc; the NDK's zlib is libz)
+     # the game's RUN_ENV as the binary's defaults (vitarecomp build exports it; runtime/core/main.c builtin_env): no quotes or backslashes in it
+     ENVDEF = [f'-DRECOMP_BUILTIN_ENV="{ENV["RECOMP_RUN_ENV"]}"'] if ENV.get("RECOMP_RUN_ENV") else []
+     # the window's icon (window.c): the repository's assets/brand PNG, macOS's drawn on its own inset grid
+     icon = os.path.join(ROOT, "assets", "brand", "png", "icon-" + ("macos-512" if DARWIN else "256") + ".png")
+-    if not WIN and os.path.isfile(icon): ENVDEF.append(f'-DRECOMP_ICON="{icon}"')
++    if not WIN and not AND and os.path.isfile(icon): ENVDEF.append(f'-DRECOMP_ICON="{icon}"')
+     # the guest addresses the game's hooks use for this build of it (vitarecomp: the pack's GAME_ADDRS; hooks.c game_addr)
+     if ENV.get("RECOMP_GAME_ADDRS"): ENVDEF.append(f'-DRECOMP_GAME_ADDRS="{ENV["RECOMP_GAME_ADDRS"]}"')
+     host = [part(f) for f in (
+@@ -380,7 +412,8 @@ def main(argv):
+     with concurrent.futures.ThreadPoolExecutor(max_workers=max(jobs, 4)) as ex: failed = [f for f in ex.map(compile_host, hwork) if f]
+     if failed: die("build: " + ", ".join(os.path.basename(f) for f in failed) + " did not compile")
+     if hwork: say(f"  {len(hwork)} of the runtime's {len(hobjs)} files compiled")
+-    link = [CC] + FLAGS + hobjs + objs + sdl_libs + link_x + CXXLIB + LIBS + ["-o", OUT]
++    SHARED = ["-shared", "-Wl,-soname,libmain.so", "-Wl,-z,max-page-size=16384", "-Wl,-Bsymbolic"] if AND else []   # (-Bsymbolic: FFmpeg's aarch64 assembly reaches its own tables PC-relative)
++    link = [CC] + FLAGS + SHARED + hobjs + objs + sdl_libs + link_x + CXXLIB + LIBS + ["-o", OUT]
+     sys.stdout.flush()
+     r = subprocess.run(link)
+     if r.returncode: return r.returncode
+diff --git a/runtime/core/apputil.c b/runtime/core/apputil.c
+index 2d855c3..4ab5af9 100644
+--- a/runtime/core/apputil.c
++++ b/runtime/core/apputil.c
+@@ -54,9 +54,19 @@ static void h_net_dlg_result(Cpu *c) {
+  * did. Answered "nothing new to accept" (kind 2): there is no PSN to show terms for. */
+ static void h_eula_dlg_result(Cpu *c) { if (A0) { for (int i = 0; i < 0x2c; i += 4) WR32(A0 + i, 0); WR32(A0 + 4, 2); } RET(0); }
+ static void h_zero(Cpu *c) { RET(0); }
++const char *host_path_str(const char *p, char *buf, size_t n);   /* (io.c) */
+ static void h_drm_open(Cpu *c) {   /* every add-on licensed; RECOMP_NP_LOG names the ones the game asks for (Killzone's Botzone: P000000000001957) */
+ 	static int log = -1; if (log < 0) log = getenv("RECOMP_NP_LOG") != 0;
+ 	if (log && A0) { char id[18]; memcpy(id, G(A0), 17); id[17] = 0; fprintf(stderr, "    np: add-on licence %s -> licensed\n", id); }
++	/* RECOMP_DRM_OWNED_ONLY=1: only an add-on whose folder is in addcont0 is licensed, as on a Vita without the others.
++	 * LittleBigPlanet asks for its 95 costume packs and, told it owns them all, waits forever for their missing files */
++	static int owned_only = -1; if (owned_only < 0) owned_only = getenv("RECOMP_DRM_OWNED_ONLY") && atoi(getenv("RECOMP_DRM_OWNED_ONLY")) > 0;
++	if (owned_only && A0) {
++		char id[18], gp[64], hp[1024]; struct stat st;
++		memcpy(id, G(A0), 17); id[17] = 0;
++		snprintf(gp, sizeof gp, "addcont0:%s", id);
++		if (stat(host_path_str(gp, hp, sizeof hp), &st) || !S_ISDIR(st.st_mode)) { RET(0x80010002u); return; }   /* SCE_ERROR_ERRNO_ENOENT */
++	}
+ 	RET(0);
+ }
+ static void h_is_game(Cpu *c) { RET(1); }
+diff --git a/runtime/core/hooks.h b/runtime/core/hooks.h
+index 556a69c..39e985e 100644
+--- a/runtime/core/hooks.h
++++ b/runtime/core/hooks.h
+@@ -18,6 +18,7 @@ void widen_aspect_reg(Cpu *c, int reg); /* a register holding 960/544, widened b
+ void recomp_ihook_frame_dt(Cpu *c, int reg);
+ void recomp_ihook_aspect(Cpu *c, int reg);   /* any game's 960/544 site, widened (IHOOKS="addr:aspect") */
+ uint64_t display_frames(void);
++void ctrl_hold(uint32_t mask, uint64_t until);   /* Vita buttons held down for the player, through presented frame `until` */
+ int display_frame_rate_60(void);
+ float display_frame_dt(void);
+ int window_mouse_delta(float *dx, float *dy); float window_mouse_sens(void); int window_mouse_invert(void); int window_raw_look(void);   /* the mouse look (window.c) */
+diff --git a/runtime/core/main.c b/runtime/core/main.c
+index 07b1817..d32105d 100644
+--- a/runtime/core/main.c
++++ b/runtime/core/main.c
+@@ -28,6 +28,9 @@
+ #include "gfx_coverage.h"
+ #include "settings.h"
+ #include <SDL3/SDL_filesystem.h>
++#if defined(__ANDROID__)
++#include <SDL3/SDL_main.h>   /* SDLActivity calls SDL_main on its own thread: the "main thread" SDL wants (window.c) */
++#endif
+ void window_run(void *(*fn)(void *), void *arg);
+ 
+ uint8_t *recomp_mem;
+@@ -590,7 +593,9 @@ void recomp_unimplemented(Cpu *c, uint32_t addr) {
+  * function's code, finds the instruction -- the first time each place does it, with the frame and the thread. */
+ #ifndef _WIN32
+ #include <dlfcn.h>
++#if !defined(__ANDROID__)
+ #include <execinfo.h>
++#endif
+ #include <stdatomic.h>
+ /* (where the compiler kept a helper out of line -- NANCHK, FZF, RSQRTS_F32 -- the recompiled function is a frame or two
+  * further up: frame pointers are always kept on arm64 Apple and Linux) */
+@@ -629,7 +634,11 @@ static uint32_t nan_report(const char *what, void *at, void *up1, void *up2, uin
+ 	else fprintf(stderr, "nan %s: %p%s frame %llu thread %s (x%u)\n", what, at, to, (unsigned long long)display_frames(), name, n);
+ 	/* RECOMP_NANTRAP_BT=n: the first n recompiled functions up the host stack too (the callers that handed the NaN in) */
+ 	static int bt = -1; if (bt < 0) { const char *e = getenv("RECOMP_NANTRAP_BT"); bt = e ? atoi(e) : 0; }
++#if defined(__ANDROID__)
++	bt = 0;   /* (bionic has no backtrace() before API 33) */
++#endif
+ 	if (bt > 0 && n == 1) {
++#if !defined(__ANDROID__)
+ 		void *frames[32]; int nf = backtrace(frames, 32), shown = 0; char line[512]; int len = 0;
+ 		for (int f = 1; f < nf && shown < bt; f++) {
+ 			Dl_info fi; if (!dladdr(frames[f], &fi) || !fi.dli_sname || strncmp(fi.dli_sname, "fn_", 3)) continue;
+@@ -638,6 +647,7 @@ static uint32_t nan_report(const char *what, void *at, void *up1, void *up2, uin
+ 			shown++;
+ 		}
+ 		fprintf(stderr, "    nan stack:%s\n", line);
++#endif
+ 	}
+ 	return h;
+ }
+@@ -908,6 +918,17 @@ int main(int argc, char **argv) {
+ 		char list[4096]; snprintf(list, sizeof list, "%s", getenv("RECOMP_MODULES"));
+ 		for (char *p = strtok(list, ","); p; p = strtok(0, ",")) load_image(p);
+ 	}
++	/* RECOMP_PATCH="0x82e53108=0x1 ...": 32-bit words written into the loaded guest image before it runs (a data word,
++	 * a table entry, a constant). Recompiled code runs from the generated C, so this does not patch instructions. */
++	if (getenv("RECOMP_PATCH")) {
++		char list[4096]; snprintf(list, sizeof list, "%s", getenv("RECOMP_PATCH"));
++		for (char *p = strtok(list, " ,"); p; p = strtok(0, " ,")) {
++			char *eq = strchr(p, '='); if (!eq) continue;
++			uint32_t a = (uint32_t)strtoull(p, 0, 0), v = (uint32_t)strtoull(eq + 1, 0, 0);
++			WR32(a, v);
++			fprintf(stderr, "patch: %#x = %#x\n", a, v);
++		}
++	}
+ 	game_entry = strtoul(argv[2], 0, 16);
+ 	if (!guest_lookup(game_entry & ~1u)) { fprintf(stderr, "%#x is not a recompiled function\n", game_entry); return 1; }
+ 	window_run(game, 0);   /* window.c: on its own thread with a window, or right here headless */
+diff --git a/runtime/core/metrics.c b/runtime/core/metrics.c
+index 40780a2..da0daf4 100644
+--- a/runtime/core/metrics.c
++++ b/runtime/core/metrics.c
+@@ -408,7 +408,11 @@ static void maybe_tick(uint64_t now) {
+ 	/* the overlay's own lines, in its font's upper-case + digits + ". : / - %" charset only */
+ 	int l = 0;   /* (frame generation on: the first line, the one the FPS level shows, is the game's fps and the frames shown, the timings a line of their own) */
+ 	if (shown) { snprintf(line_full[l++], sizeof line_full[0], "FPS %.1f FRAME GEN %u", fps, shown); snprintf(line_full[l++], sizeof line_full[0], "FRAME %.1f/%.1f/%.1f MS", avg_ms, max_ms, low1_ms); }
++#if defined(__ANDROID__)
++	else snprintf(line_full[l++], sizeof line_full[0], "FPS %.0f", fps);   /* (a handheld's screen: the rest is in the log) */
++#else
+ 	else snprintf(line_full[l++], sizeof line_full[0], "FPS %.1f FRAME %.1f/%.1f/%.1f MS", fps, avg_ms, max_ms, low1_ms);
++#endif
+ 	snprintf(line_full[l++], sizeof line_full[0], "SPEED %.2fX WINDOW %.1f FPS", speed, wfps);
+ 	snprintf(line_full[l++], sizeof line_full[0], "%s%s %uSCN %uDR %uSW", gpu ? "GPU" : "SOFT", gpu && rs == 2 ? " 2X" : gpu && rs == 3 ? " 3X" : gpu && rs == 4 ? " 4X" : "", scenes, draws, fd);
+ 	snprintf(line_full[l++], sizeof line_full[0], "RENDER %.1fMS PRESENT %.1fMS", render_ms, present_ms);
+diff --git a/runtime/core/settings.c b/runtime/core/settings.c
+index 47b3d81..009bef5 100644
+--- a/runtime/core/settings.c
++++ b/runtime/core/settings.c
+@@ -16,6 +16,9 @@ static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+ /* the game's own options: only ever in its own file (what each game's menu shows under its name: its hooks' options,
+  * its server; first-launch hints are per game) -- every other key is the player's, the same in every game */
+ static int game_key(const char *key) {
++#ifdef __ANDROID__
++	(void)key; return 0;   /* (an app is one game, and its working folder is "/", where a file of its own can't be written: all in the one file) */
++#endif
+ 	static const char *const own[] = {"fov", "view_distance", "scenery_detail", "character_detail", "qte_time", "private_server", "net_redirect",
+ 	                                  "menu_hint_shown", "controller_layout", "game_language", "bindings_own", NULL};
+ 	for (int i = 0; own[i]; i++) if (!strcmp(own[i], key)) return 1;
+diff --git a/runtime/debug/waitstats.c b/runtime/debug/waitstats.c
+index eecb588..268c57e 100644
+--- a/runtime/debug/waitstats.c
++++ b/runtime/debug/waitstats.c
+@@ -12,6 +12,7 @@
+ #endif
+ #include <pthread.h>
+ #include <stdint.h>
++#include "platform.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -67,7 +68,7 @@ static WsThread *me(void) {
+ 		pthread_getcpuclockid(pthread_self(), &t->cid);
+ #endif
+ 		t->cpu_at = cpu_ns(t);
+-		char n[32] = ""; if (!ws_name[0]) pthread_getname_np(pthread_self(), n, sizeof n);
++		char n[32] = ""; if (!ws_name[0]) plat_thread_name(n, sizeof n);
+ 		snprintf(t->name, sizeof t->name, "%s", ws_name[0] ? ws_name : n[0] ? n : "(host)"); t->born = waitstats_now();
+ 		pthread_mutex_lock(&ws_m); if (ws_n < WS_MAX) ws_threads[ws_n++] = t; pthread_mutex_unlock(&ws_m);
+ 		ws_me = t;
+diff --git a/runtime/gfx/display.c b/runtime/gfx/display.c
+index 0b73988..0c203f7 100644
+--- a/runtime/gfx/display.c
++++ b/runtime/gfx/display.c
+@@ -716,6 +716,9 @@ static int play_motion(float a[3], float g[3], float q[4]) {   /* the latest rec
+ /* pad2: a PS TV's paired pad (the "2" reads of port 1): a DualShock's buttons, L1/R1 and L2/R2 apart and the stick clicks
+  * (window_input_pad2); every other read gets the handheld's (window_input) */
+ #define SCE_CTRL_DATA_SIZE 32   /* SceCtrlData: timeStamp 8, buttons 4, lx ly rx ry 4, reserved 16 (the records of a read follow each other at this stride) */
++/* buttons a game's hook holds down for the player, through presented frame `until` (packs/<title>/hooks.c) */
++static uint32_t hold_mask; static uint64_t hold_until;
++void ctrl_hold(uint32_t mask, uint64_t until) { __atomic_store_n(&hold_until, until, __ATOMIC_RELAXED); __atomic_store_n(&hold_mask, mask, __ATOMIC_RELAXED); }
+ static void ctrl_peek(Cpu *c, int pad2) {   /* (port, SceCtrlData *, count): timestamp, buttons, sticks centred */
+ 	input_rec_init();
+ 	for (uint32_t i = 0; i < A2; i++) {
+@@ -726,6 +729,7 @@ static void ctrl_peek(Cpu *c, int pad2) {   /* (port, SceCtrlData *, count): tim
+ 		uint32_t b; uint8_t st[4];
+ 		int played = play_loaded && play_ctrl(&b, st);
+ 		if (!played) (pad2 ? window_input_pad2 : window_input)(&b, st);
++		if (!pad2 && frames <= __atomic_load_n(&hold_until, __ATOMIC_RELAXED)) b |= __atomic_load_n(&hold_mask, __ATOMIC_RELAXED);
+ 		WR32(p + 8, b);
+ 		WR8(p + 12, st[0]); WR8(p + 13, st[1]); WR8(p + 14, st[2]); WR8(p + 15, st[3]);
+ 		/* RECOMP_INPUT="from-to:mask,...": buttons held over frame ranges (hex Vita masks: 4000
+diff --git a/runtime/gfx/gfx_dispatch.c b/runtime/gfx/gfx_dispatch.c
+index 8226b9c..17610b0 100644
+--- a/runtime/gfx/gfx_dispatch.c
++++ b/runtime/gfx/gfx_dispatch.c
+@@ -33,7 +33,9 @@ int waitstats_on(void); uint64_t waitstats_now(void); void waitstats_begin(uint6
+ static __thread uint64_t gfx_hold_t0; static __thread int gfx_hold_depth;   /* (RECOMP_WAIT_STATS: this thread's outermost hold of the lock) */   /* (debug/waitstats.c: RECOMP_WAIT_STATS, the time threads queue for this lock) */
+ /* RECOMP_LOCK_HOLD_LOG: the entry point taking the lock (LOCKED's __func__), and the one holding it outermost */
+ static __thread const char *gfx_hold_site, *gfx_hold_outer;
++static __thread int on_loan;   /* (this thread is the window's, presenting in a renderer's wait: gfx_lock_lend) */
+ static void gfx_lock_take(void) {
++	if (on_loan) return;
+ 	pthread_once(&gfx_lock_once, gfx_lock_init);
+ 	if (!waitstats_on()) { pthread_mutex_lock(&gfx_lock); return; }
+ 	if (pthread_mutex_trylock(&gfx_lock)) { const uint64_t t0 = waitstats_now(); waitstats_begin(t0); pthread_mutex_lock(&gfx_lock); waitstats_lock(t0); }
+@@ -42,6 +44,7 @@ static void gfx_lock_take(void) {
+ /* RECOMP_LOCK_HOLD_LOG=<ms> (with RECOMP_WAIT_STATS): each outermost hold longer than that, by the entry point that took it
+  * -- what a frame's longest stalls of the other threads are (Killzone's job threads held it up to 9.6 ms at once) */
+ static void gfx_lock_give(void) {
++	if (on_loan) return;
+ 	if (waitstats_on() && !--gfx_hold_depth) {
+ 		waitstats_held(gfx_hold_t0);
+ 		static double log_ms = -1; if (log_ms < 0) { const char *e = getenv("RECOMP_LOCK_HOLD_LOG"); log_ms = e ? atof(e) : 0; }
+@@ -52,8 +55,31 @@ static void gfx_lock_give(void) {
+ }
+ #define LOCKED(...) do { gfx_hold_site = __func__; gfx_lock_take(); gfx_host_depth++; __VA_ARGS__; gfx_host_depth--; gfx_lock_give(); } while (0)
+ /* the same lock for the window thread's own SDL_GPU calls (window.c's present loop, RECOMP_WINDOW_LOCK) */
++#ifdef __ANDROID__
++/* lent: the renderer waits for a build inside the lock (gfx_gpu.c build_wait), recording nothing: the window presents
++ * meanwhile (the prep card's progress, not a frozen picture), and the renderer doesn't go on until that present is done */
++static pthread_mutex_t lend_m = PTHREAD_MUTEX_INITIALIZER; static int lent;
++void gfx_lock_lend(int on) { pthread_mutex_lock(&lend_m); __atomic_store_n(&lent, on, __ATOMIC_RELEASE); pthread_mutex_unlock(&lend_m); }
++void gfx_lock_enter(void) {
++	pthread_once(&gfx_lock_once, gfx_lock_init);
++	for (;;) {
++		struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
++		if ((ts.tv_nsec += 4000000) >= 1000000000) { ts.tv_nsec -= 1000000000; ts.tv_sec++; }
++		if (!pthread_mutex_timedlock(&gfx_lock, &ts)) { gfx_hold_site = "the window's present"; return; }
++		if (!__atomic_load_n(&lent, __ATOMIC_ACQUIRE)) continue;
++		pthread_mutex_lock(&lend_m);
++		if (lent) { on_loan = 1; return; }
++		pthread_mutex_unlock(&lend_m);
++	}
++}
++void gfx_lock_leave(void) {
++	if (on_loan) { on_loan = 0; pthread_mutex_unlock(&lend_m); return; }
++	pthread_mutex_unlock(&gfx_lock);
++}
++#else
+ void gfx_lock_enter(void) { gfx_hold_site = "the window's present"; gfx_lock_take(); }
+ void gfx_lock_leave(void) { gfx_lock_give(); }
++#endif
+ 
+ static int gpu_backend(void) {
+ 	static int b = -1;
+@@ -209,7 +235,11 @@ void gfx_frame_queued(void) {   /* (the game's thread: under the lock, as its dr
+ 	if (gpu_backend() && gfx_gpu_mv_on()) LOCKED(gfx_gpu_frame_queued());
+ }
+ void gfx_shader_prep_tick(void) {   /* (the window's loop while the game is paused: gfx_gpu.c's shader prep) */
+-	if (gpu_backend()) LOCKED(gfx_gpu_shader_prep_tick());
++	if (!gpu_backend()) return;
++	pthread_once(&gfx_lock_once, gfx_lock_init);
++	if (pthread_mutex_trylock(&gfx_lock)) return;   /* (busy -- the renderer waiting for a build, maybe: the next time round) */
++	gfx_host_depth++; gfx_gpu_shader_prep_tick(); gfx_host_depth--;
++	pthread_mutex_unlock(&gfx_lock);
+ }
+ /* present: a readback the GPU has not finished and that present would wait for (gfx_gpu.c readbacks_complete_at_present:
+  * RECOMP_GPU_READBACK_AGE presents old) is waited for BEFORE the lock is taken, so the render thread keeps recording the
+diff --git a/runtime/gfx/gfx_gpu.c b/runtime/gfx/gfx_gpu.c
+index 6d364ff..f437fa6 100644
+--- a/runtime/gfx/gfx_gpu.c
++++ b/runtime/gfx/gfx_gpu.c
+@@ -370,6 +370,10 @@ void *gfx_gpu_create_device(void) {
+ 	SDL_GPUDevice *d = 0;
+ #ifndef __APPLE__   /* (on Apple, Metal: SDL could otherwise find MoltenVK) */
+ 	if (!getenv("SDL_GPU_DRIVER") || !strcmp(getenv("SDL_GPU_DRIVER"), "vulkan")) {
++#ifdef __ANDROID__
++		{	const char *c = getenv("RECOMP_SHADER_CACHE"), *dir = c ? (*c && strcmp(c, "0") ? c : 0) : "shader_cache"; char path[1024];
++			if (dir) { mkdir(dir, 0755); snprintf(path, sizeof path, "%s/pipelines.bin", dir); SDL_SetHint("SDL_VULKAN_PIPELINE_CACHE", path); } }
++#endif
+ 		uint32_t vk10[55] = {0}; vk10[0] = 1; vk10[26] = 1;   /* VkPhysicalDeviceFeatures, 55 VkBool32 in the spec's order: [0] robustBufferAccess, [26] fragmentStoresAndAtomics */
+ 		SDL_GPUVulkanOptions vo = {0}; vo.vulkan_api_version = 1u << 22; vo.vulkan_10_physical_device_features = vk10;   /* (VK_MAKE_VERSION(1, 0, 0): SDL's own default) */
+ 		SDL_PropertiesID p = SDL_CreateProperties();
+@@ -676,8 +680,72 @@ static void warm_release(ShaderEntry *e, SDL_GPUGraphicsPipeline *pipe) {   /* a
+ }
+ static void warm_unref(ShaderEntry *e) { if (e && !__atomic_sub_fetch(&e->wrefs, 1, __ATOMIC_ACQ_REL)) warm_release(e, 0); }
+ static void bq_release(void);   /* (the build queue, below) */
++#ifdef RECOMP_SPIRV_OPT
++/* the module through SPIRV-Tools' optimizer (runtime/platform/android/spv_opt.cpp says why; RECOMP_SPIRV_OPT=0 off), and what
++ * it made kept on disk (<shader cache>/<hash of the module>.spv): the optimizer takes a phone up to a second on the big ones */
++static uint64_t hash_bytes(const void *p, size_t n);   /* (textures, below) */
++/* the optimized modules an APK brings (android/spv-pack.py; RECOMP_SPV_PACK): "SPVK", a count, then each one's key
++ * (two words, low first), word count and offset in words from the file's start, sorted by key */
++static const uint32_t *spv_pack(uint64_t key, uint32_t *nwords) {
++	static const uint32_t *base; static size_t words;
++	extern void spv_pack_open(const uint32_t **, size_t *);
++	static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER; static int tried;
++	pthread_mutex_lock(&m); if (!tried) { tried = 1; spv_pack_open(&base, &words); } pthread_mutex_unlock(&m);
++	if (!base) return 0;
++	uint32_t lo = 0, hi = base[1];
++	while (lo < hi) {
++		const uint32_t mid = (lo + hi) / 2, *e = base + 2 + 4 * (size_t)mid; const uint64_t k = e[0] | (uint64_t)e[1] << 32;
++		if (k == key) { if ((size_t)e[3] + e[2] > words) return 0; *nwords = e[2]; return base + e[3]; }
++		if (k < key) lo = mid + 1; else hi = mid;
++	}
++	return 0;
++}
++void spv_pack_open(const uint32_t **base, size_t *words) {
++	const char *p = getenv("RECOMP_SPV_PACK"); FILE *f = p && *p ? fopen(p, "rb") : 0; if (!f) return;
++	fseek(f, 0, SEEK_END); const long n = ftell(f); rewind(f);
++	uint32_t *b = n >= 8 ? malloc((size_t)n) : 0;
++	if (b && fread(b, 1, (size_t)n, f) == (size_t)n && b[0] == 0x4b565053u && 2 + 4 * (uint64_t)b[1] <= (uint64_t)n / 4) { *base = b; *words = (size_t)n / 4; fprintf(stderr, "    gpu: %u optimized shaders in %s\n", b[1], p); }
++	else free(b);
++	fclose(f);
++}
++static void spv_shrink(SpirvModule *m) {
++	extern int spv_optimize(uint32_t **words, uint32_t *nwords);
++	static int on = -1; if (on < 0) { const char *o = getenv("RECOMP_SPIRV_OPT"); on = !(o && *o == '0'); }
++	if (!on || !m->words) return;
++	const char *e = getenv("RECOMP_SHADER_CACHE"), *dir = e ? (*e && strcmp(e, "0") ? e : 0) : "shader_cache";
++	char path[1024], tmp[1100]; const uint64_t key = hash_bytes(m->words, 4 * (size_t)m->nwords);
++	{ uint32_t n; const uint32_t *w = spv_pack(key, &n); uint32_t *c = w ? malloc(4 * (size_t)n) : 0; if (c) { memcpy(c, w, 4 * (size_t)n); free(m->words); m->words = c; m->nwords = n; return; } }
++	if (dir) {
++		mkdir(dir, 0755);
++		snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)key);
++		FILE *f = fopen(path, "rb");
++		if (f) {
++			uint32_t h[3], *w = 0;   /* "SPVO", the module's words before, the words after */
++			const int ok = fread(h, 4, 3, f) == 3 && h[0] == 0x4f565053u && h[1] == m->nwords && h[2] > 5 && h[2] < (4u << 20) && (w = malloc(4 * (size_t)h[2])) && fread(w, 4, h[2], f) == h[2];
++			fclose(f);
++			if (ok) { free(m->words); m->words = w; m->nwords = h[2]; return; }
++			free(w);
++		}
++	}
++	const uint32_t before = m->nwords; const uint64_t t0 = us_now();
++	if (!spv_optimize(&m->words, &m->nwords)) return;
++	if (hitch_log()) fprintf(stderr, "    gpu: spv opt: %u -> %u words in %.0f ms\n", before, m->nwords, (us_now() - t0) / 1e3);
++	if (!dir) return;
++	snprintf(tmp, sizeof tmp, "%s.%d.%p.tmp", path, (int)getpid(), (void *)m);
++	FILE *f = fopen(tmp, "wb"); if (!f) return;
++	const uint32_t h[3] = { 0x4f565053u, before, m->nwords };
++	int ok = fwrite(h, 4, 3, f) == 3 && fwrite(m->words, 4, m->nwords, f) == m->nwords;
++	ok = !fclose(f) && ok;
++	if (!ok || rename(tmp, path)) unlink(tmp);
++}
++#endif
+ static void shader_build(ShaderJob *j) {   /* the MSL and the compile, on the render thread or a build worker; then the entry is final */
+ 	ShaderEntry *e = j->e; ShaderBuildTimes bt = {0}; bt.no_disk = e->pred;
++#ifdef RECOMP_SPIRV_OPT
++	spv_shrink(&j->m);
++#endif
++	{ static const char *dir = (const char *)1; if (dir == (const char *)1) dir = getenv("RECOMP_SPV_DIR");   /* RECOMP_SPV_DIR=folder: every module built, as <hash>.<v|f>.spv */
++	  if (dir && j->m.words) { char p[512]; snprintf(p, sizeof p, "%s/%08x.%c.spv", dir, e->hash, j->is_frag ? 'f' : 'v'); FILE *f = fopen(p, "wb"); if (f) { fwrite(j->m.words, 4, j->m.nwords, f); fclose(f); } } }
+ 	SDL_GPUShader *sh = make_shader(&j->m, j->is_frag, j->nsmp, j->nsbuf, j->addr, &bt);
+ 	usse_spirv_free(&j->m);
+ 	if (hitch_log() && !e->prebuilt) fprintf(stderr, "    gpu hitch: %s shader %#x kind %d snap %#x layout %08x %s in %.2f ms (translate %.2f, msl %.2f%s, compile %.2f)\n", j->is_frag ? "fragment" : "vertex", j->addr, e->kind, e->snap_mask, e->layout_hash,
+@@ -696,6 +764,8 @@ static int bq_inflight;   /* queued or building (or waiting for their shaders: b
+ static BuildJob *bq_wait;   /* pipeline jobs whose shaders are still building (gpu_overlap): queued by bq_release as each shader is done */
+ static BuildJob *bq_head[4], *bq_tail[4];   /* [0] pipelines (their shaders are done: nearest to drawing), [1] shaders, [2] the prebuilds of programs the game registered (a level's, on its load screen),
+                                               * [3] the bulk prebuilds (the warm-up of every recipe, the predicted pass): low, [3] only when [2] is empty */
++static uint32_t draws_total;   /* (atomic) draws ever */
++static uint32_t bq_done;   /* (atomic) jobs done, ever */
+ static int bq_low;   /* the recipes' jobs not done yet (BuildJob.prebuild): not the game waiting (gfx_gpu_build_status) */
+ static int bq_low_active, bq_low_cap;   /* workers on bq_head[2] and [3] jobs now, and at most: RECOMP_SHADER_PREBUILD_RESERVE (default 2) stay free for what a draw
+                                          * wants -- with all 8 on prebuilds, a draw's promoted build waited for one of them to finish a cold compile of up to ~2 s */
+@@ -720,6 +790,7 @@ static void *build_worker(void *arg) {
+ 		pthread_mutex_unlock(&bq_m);
+ 		if (j->is_pipe == 2) view_variant_build(&j->vj); else if (j->is_pipe) pipeline_build(&j->pj); else shader_build(&j->sj);
+ 		const int pre = j->prebuild; free(j);
++		__atomic_add_fetch(&bq_done, 1, __ATOMIC_RELAXED);
+ 		pthread_mutex_lock(&bq_m); if (pre) bq_low--; if (q >= 2) { bq_low_active--; bq_bulk_active -= q == 3; pthread_cond_signal(&bq_c); } bq_running--; if (!--bq_inflight || !bq_running) pthread_cond_broadcast(&bq_idle); pthread_mutex_unlock(&bq_m);
+ 	}
+ 	return 0;
+@@ -751,10 +822,20 @@ static void bq_release(void) {   /* the waiting pipelines whose shaders are both
+ static int build_enqueue(BuildJob *src) {   /* 0: no worker -- the caller builds it */
+ 	if (!bq_workers) {
+ 		const char *e = getenv("RECOMP_GPU_ASYNC_THREADS"); long ncpu = plat_cpu_count();
+-		int n = e && *e ? atoi(e) : (int)(ncpu * 2 / 3); if (n < 1) n = 1; if (n > 8) n = 8;   /* frame_3408's 336 cold builds: 1 worker 20.8 s, 4 ~4.5 s, 8 ~2.3 s, 12 no faster (this 12-core Mac) */
++#ifdef __ANDROID__
++		int n = e && *e ? atoi(e) : (int)ncpu - 1;   /* (the game holds still for a level's builds: gfx_gpu_hold_tick) */
++#else
++		int n = e && *e ? atoi(e) : (int)(ncpu * 2 / 3);
++#endif
++		 if (n < 1) n = 1; if (n > 8) n = 8;   /* frame_3408's 336 cold builds: 1 worker 20.8 s, 4 ~4.5 s, 8 ~2.3 s, 12 no faster (this 12-core Mac) */
+ 		bq_workers = -1;
+ 		for (int i = 0; i < n; i++) { pthread_t t; if (!pthread_create(&t, 0, build_worker, 0)) { pthread_detach(t); bq_workers = bq_workers < 0 ? 1 : bq_workers + 1; } }
+-		{ const char *r = getenv("RECOMP_SHADER_PREBUILD_RESERVE"); const int keep = r && *r ? atoi(r) : 2;
++		{ const char *r = getenv("RECOMP_SHADER_PREBUILD_RESERVE");
++#ifdef __ANDROID__
++		  const int keep = r && *r ? atoi(r) : 4;
++#else
++		  const int keep = r && *r ? atoi(r) : 2;
++#endif
+ 		  pthread_mutex_lock(&bq_m); bq_low_cap = bq_workers - keep < 1 ? 1 : bq_workers - keep; pthread_mutex_unlock(&bq_m); }
+ 		fprintf(stderr, "    gpu: shaders and pipelines build asynchronously on %d worker thread%s (RECOMP_GPU_ASYNC=0: on the render thread)\n", bq_workers, bq_workers == 1 ? "" : "s");
+ 	}
+@@ -784,14 +865,14 @@ static void bq_promote_locked(ShaderEntry *e, struct PipeEntry *p) {
+ 			if (e ? !(j->is_pipe == 0 && j->sj.e == e) : !(j->is_pipe == 1 && j->pj.p == p)) continue;
+ 			if (prev) prev->next = j->next; else bq_head[lq] = j->next;
+ 			if (bq_tail[lq] == j) bq_tail[lq] = prev;
+-			const int q = e ? 1 : 0; j->low = 0;
++			const int q = e ? 1 : 0; j->low = 0; if (j->prebuild) { j->prebuild = 0; bq_low--; }   /* (the game waits for it now) */
+ 			j->next = bq_head[q]; bq_head[q] = j; if (!bq_tail[q]) bq_tail[q] = j;
+ 			pthread_cond_signal(&bq_c);   /* (a worker held back by bq_low_cap takes it) */
+ 			return;
+ 		}
+ 	}
+ 	if (p) for (BuildJob *j = bq_wait; j; j = j->next) if (j->is_pipe == 1 && j->pj.p == p) {
+-		j->low = 0;
++		j->low = 0; if (j->prebuild) { j->prebuild = 0; bq_low--; }
+ 		if (j->pj.vse && j->pj.vse->low) { j->pj.vse->low = 0; bq_promote_locked(j->pj.vse, 0); }
+ 		if (j->pj.fse && j->pj.fse->low) { j->pj.fse->low = 0; bq_promote_locked(j->pj.fse, 0); }
+ 		return;
+@@ -1825,7 +1906,8 @@ static int fetch_blit(void) {
+ static int present_nosync(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PRESENT_NOSYNC"); v = e && *e && *e != '0'; } return v; }
+ static void render_scale_init(void) {
+ 	static int done; if (done) return; done = 1;
+-	const char *e = getenv("RECOMP_RENDER_SCALE"); int n = e ? atoi(e) : settings_int("render_scale", 1);   /* the environment over the game's settings.ini */
++	const char *e = getenv("RECOMP_RENDER_SCALE"); const char *tier = getenv("RECOMP_THOR_TIER");   /* (the AYN Thor: 2x on the 8 Gen 2 models, 1x on the Lite, until the drawer picks) */
++	int n = e ? atoi(e) : settings_int("render_scale", tier && !strcmp(tier, "full") ? 2 : 1);   /* the environment over the game's settings.ini */
+ 	if (n < 1) n = 1; if (n > RSCALE_MAX) n = RSCALE_MAX;
+ 	if (getenv("RECOMP_GFX_CHECK")) n = 1;
+ 	rscale = n; rscale_x = want_rscale_x(n); metrics_set_render_scale(n);
+@@ -2188,6 +2270,7 @@ static void pipeline_build(PipeJob *j) {
+ 	if (mtl_archive_on) mtl_archive_want_clear();   /* (if SDL made none) */
+ #endif
+ 	uint64_t dt = us_now() - tpb0; __atomic_add_fetch(&t_pipe_build, dt, __ATOMIC_RELAXED); __atomic_add_fetch(&n_pipe_builds, 1, __ATOMIC_RELAXED);
++	if (hitch_log() && dt > 400000) fprintf(stderr, "    gpu slow: pipeline vertex %08x fragment %08x in %.0f ms\n", j->vse ? j->vse->hash : 0, j->fse ? j->fse->hash : 0, dt / 1e3);
+ 	if (hitch_log() && (dt > 300 || j->async) && !j->p->prebuilt) fprintf(stderr, "    gpu hitch: pipeline %#x/%#x created in %.2f ms%s\n", j->vprog, j->fprog, dt / 1e3, j->async ? " (by a worker)" : "");
+ 	if (!pp) fprintf(stderr, "    gpu: pipeline %#x/%#x: %s\n", j->vprog, j->fprog, SDL_GetError());
+ 	j->p->pipe = pp;
+@@ -2277,12 +2360,12 @@ static void pipe_create_info(const GfxDraw *d, const ShaderEntry *vs, const Shad
+ 		bs.alpha_blend_op = conv_blendop(af);
+ 	}
+ 	if (fs->fzero) {   /* a FRAGCOLOR program's blend-unit variant (gfx_gpu_draw: no GXM blend of its own): the module outputs X (and 1 - K), the target supplies the colour it read */
+-		int c = fs->fzero, lerp = c == USSE_FB_LERP_KEEP || c == USSE_FB_LERP_OVER;
++		int c = fs->fzero, lerp = c >= USSE_FB_LERP_KEEP;
+ 		bs.enable_blend = true; bs.color_blend_op = bs.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+ 		bs.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+ 		bs.dst_color_blendfactor = lerp ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE;
+-		bs.src_alpha_blendfactor = c == USSE_FB_LERP_KEEP ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;   /* keep: the source alpha is 1 - K, not the target's */
+-		bs.dst_alpha_blendfactor = c == USSE_FB_ADD_REPLACE ? SDL_GPU_BLENDFACTOR_ZERO : c == USSE_FB_LERP_OVER ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE;
++		bs.src_alpha_blendfactor = c == USSE_FB_LERP_KEEP || c == USSE_FB_LERP_FADE ? SDL_GPU_BLENDFACTOR_ZERO : SDL_GPU_BLENDFACTOR_ONE;   /* keep: the source alpha is 1 - K, not the target's */
++		bs.dst_alpha_blendfactor = c == USSE_FB_ADD_REPLACE ? SDL_GPU_BLENDFACTOR_ZERO : c == USSE_FB_LERP_OVER || c == USSE_FB_LERP_FADE ? SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA : SDL_GPU_BLENDFACTOR_ONE;
+ 	}
+ 	/* SceGxmColorMask (A=1 R=2 G=4 B=8) -> SDL_GPUColorComponentFlags (R=1 G=2 B=4 A=8); forced to
+ 	 * nothing when the fragment program itself is disabled (depth/stencil still ran, above) */
+@@ -4218,7 +4301,13 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
+ 		if (scene_snap) snap = 1;
+ 		else if (!scene_entry->self_read) { scene_entry->self_read = 1; fprintf(stderr, "    gpu: target %#x %ux%u read under its own draw (texture %#x %ux%u, draw clip %d,%d-%d,%d): its scenes start from guest memory\n", scene_entry->addr, scene_entry->width, scene_entry->height, tex->data, tex->width, tex->height, cur_wx0, cur_wy0, cur_wx1, cur_wy1); }
+ 	}
+-	uint32_t span = tex_span(tex), xhi = tex->data + (span ? span : 4u * tex->width * tex->height);   /* the bytes it reads (a generous 16 a texel, as before, reached past small textures into the next target) */
++	uint32_t span = tex_span(tex);
++	if (span && tex->format < 0x80000000u && !(tex->format & 0xfff) && ((tex->u_mode >> 4) & 3) == 0 && gfx_texture_levels(tex) == 1) {   /* a linear texture's rows are 8 texels or a multiple, but nothing reads past its last
++		 * row's width: LittleBigPlanet's 1x1 texture in the last word before a target, inside another's unused rows, brought both down to guest memory every frame */
++		const int b = gfx_texture_bpp(tex); const uint32_t tail = b > 0 ? (((tex->width + 7u) & ~7u) - tex->width) * (uint32_t)b : 0;
++		if (tail < span) span -= tail;
++	}
++	uint32_t xhi = tex->data + (span ? span : 4u * tex->width * tex->height);   /* the bytes it reads (a generous 16 a texel, as before, reached past small textures into the next target) */
+ 	TargetEntry *best = 0; DepthEntry *dbest = 0;
+ 	for (int ti = 0; ti < ntargets; ti++) {   /* the newest target holding the texture's first texel */
+ 		TargetEntry *te2 = &targets[ti]; if (!te2->color) continue;
+@@ -4490,7 +4579,13 @@ static void fetch_apply(struct FetchJob *f, BatchEvent *e) {
+ 	n_fetch_narrowed++;
+ }
+ static void fetch_narrow(const GfxDraw *d, const ShaderEntry *vs, BatchEvent *e, uint32_t vw, int sx0, int sy0, int sx1, int sy1) {
+-	static int lim = -1; if (lim < 0) { const char *v = getenv("RECOMP_FETCH_BBOX_MAX"); lim = v ? atoi(v) : 384; if (lim > GFX_BOUNDS_MAX) lim = GFX_BOUNDS_MAX; }
++	static int lim = -1; if (lim < 0) { const char *v = getenv("RECOMP_FETCH_BBOX_MAX");
++#if defined(__ANDROID__)
++		lim = v ? atoi(v) : 24;   /* a phone: LittleBigPlanet's 47 copies a frame cost the AYN Thor less whole than the CPU's bounds of them (60% of its time at 384, 2026-12-10) */
++#else
++		lim = v ? atoi(v) : 384;
++#endif
++		if (lim > GFX_BOUNDS_MAX) lim = GFX_BOUNDS_MAX; }
+ 	if (fn_threads < 0) {
+ 		const char *v = getenv("RECOMP_FETCH_BBOX_THREADS"); int nc = plat_cpu_count() / 2; fn_threads = v ? atoi(v) : nc < 1 ? 1 : nc > 4 ? 4 : nc;
+ 		for (int i = 0; i < fn_threads; i++) { pthread_t t; if (pthread_create(&t, 0, fn_worker, 0)) { fn_threads = i; break; } pthread_detach(t); }
+@@ -5330,7 +5425,14 @@ static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burs
+ static void build_wait(const int *pending) {
+ 	uint64_t t0 = us_now();
+ 	if (__atomic_load_n(pending, __ATOMIC_ACQUIRE)) __atomic_store_n(&build_wait_since, SDL_GetTicksNS() | 1, __ATOMIC_RELAXED);
++#ifdef __ANDROID__
++	extern void gfx_lock_lend(int on);
++	const uint64_t lt = SDL_GetTicksNS(); int lent = 0;
++	while (__atomic_load_n(pending, __ATOMIC_ACQUIRE)) { usleep(100); if (!lent && SDL_GetTicksNS() - lt > 40000000) { lent = 1; gfx_lock_lend(1); } }
++	if (lent) gfx_lock_lend(0);
++#else
+ 	while (__atomic_load_n(pending, __ATOMIC_ACQUIRE)) usleep(100);
++#endif
+ 	const uint64_t w0 = __atomic_exchange_n(&build_wait_since, 0, __ATOMIC_RELAXED);
+ 	if (w0) __atomic_add_fetch(&build_wait_total, SDL_GetTicksNS() - w0, __ATOMIC_RELAXED);
+ 	t_shader += us_now() - t0;
+@@ -5848,9 +5950,57 @@ static void prep_update(void) {   /* each warm-up step: the rate, and whether to
+ 		__atomic_store_n(&prep_state, PREP_CARD, __ATOMIC_RELEASE); prep_workers(1);
+ 	} else { fprintf(stderr, "    gpu: shader prep: %u of %d builds in %.1f s, about %.0f s left: no card\n", b, prep_total, el, eta); __atomic_store_n(&prep_state, PREP_QUIET, __ATOMIC_RELEASE); }
+ }
++/* ---- the hold (Android). What a level's registered programs' recipes queue builds behind the game's own load screen, on
++ * every worker while it draws next to nothing, and behind play on a few. The game is only held, under a small progress
++ * card, for what it has drawn and cannot show yet: the renderer stopped in a wait for builds, or several of a place's
++ * things left out of the picture. The window's loop, every turn, without the renderer's lock. And the Vulkan pipeline
++ * cache (SDL's, its file named at the device's making) is written once the builds are done: the app is only ever killed,
++ * so there's no end to write it at. */
++static int hold_state, hold_total, hold_n;   /* (atomic) 0 off, 1 holding, 2 let go of early */
++static void *pipe_cache_save(void *a) { char b[24]; snprintf(b, sizeof b, "%u", (unsigned)(uintptr_t)a); SDL_SetHint("SDL_VULKAN_PIPELINE_CACHE_SAVE", b); return 0; }
++void gfx_gpu_hold_tick(void) {
++#ifdef __ANDROID__
++	extern int window_active(void); extern int settings_int(const char *, int);
++	static uint32_t saved, draws; static uint64_t many_t, free_t, idle_t, hold_t, save_t, rate_t;
++	{	/* RECOMP_HOLD_DEMO=seconds: the loading picture's own test -- up that long, then that long away, over and over */
++		static double demo = -1; static uint64_t d0; if (demo < 0) { const char *e = getenv("RECOMP_HOLD_DEMO"); demo = e ? atof(e) : 0; }
++		if (demo > 0) { if (!d0) d0 = rc_us(); const double x = fmod((rc_us() - d0) / 1e6, 2 * demo); hold_total = 200; hold_n = x < demo ? 0 : (int)((x - demo) / demo * 200); __atomic_store_n(&hold_state, x >= demo, __ATOMIC_RELEASE); return; } }
++	if (bq_workers <= 0 || !gpu_async() || !window_active()) return;
++	pthread_mutex_lock(&bq_m); const int all = bq_inflight, n = bq_inflight - bq_low; pthread_mutex_unlock(&bq_m);   /* (n: what the game has drawn with) */
++	const uint32_t done = __atomic_load_n(&bq_done, __ATOMIC_RELAXED); const uint64_t now = rc_us();
++	if (now - rate_t > 500000) {   /* a load screen draws a handful of things a frame: the workers are the builds' */
++		const uint32_t d = __atomic_load_n(&draws_total, __ATOMIC_RELAXED);
++		prep_workers(d - draws < 600); draws = d; rate_t = now;
++	}
++	const uint64_t w = __atomic_load_n(&build_wait_since, __ATOMIC_RELAXED); const double wait_ms = w ? (SDL_GetTicksNS() - w) / 1e6 : 0;
++	int st = __atomic_load_n(&hold_state, __ATOMIC_ACQUIRE);
++	if (n >= 8) { if (!many_t) many_t = now; } else many_t = 0;
++	if (n) free_t = 0; else if (!free_t) free_t = now;
++	if (all) idle_t = 0; else if (!idle_t) idle_t = now;
++	if (!st && ((many_t && now - many_t > 300000) || (wait_ms > 400 && wait_ms < 1e6)) && settings_int("shader_prep", 1)) {
++		hold_t = now; hold_total = n; hold_n = 0;
++		fprintf(stderr, "    gpu: hold: %d builds (%d behind them)\n", n, all - n);
++		__atomic_store_n(&hold_state, st = 1, __ATOMIC_RELEASE);
++	} else if (st) {
++		if (hold_n + n > hold_total) hold_total = hold_n + n;
++		hold_n = hold_total - n;
++		if (st == 1 && now - hold_t > 120000000) __atomic_store_n(&hold_state, st = 2, __ATOMIC_RELEASE);   /* (never for good) */
++		if (free_t && now - free_t > 100000) {
++			fprintf(stderr, "    gpu: hold: %d builds in %.1f s%s\n", hold_total, (now - hold_t) / 1e6, st == 2 ? " (let go of early)" : "");
++			__atomic_store_n(&hold_state, 0, __ATOMIC_RELEASE);
++		}
++	}
++	if (idle_t && now - idle_t > 1000000 && done != saved && now - save_t > 10000000) {
++		saved = done; save_t = now; pthread_t t;
++		if (!pthread_create(&t, 0, pipe_cache_save, (void *)(uintptr_t)done)) pthread_detach(t);
++	}
++#endif
++}
+ /* the overlay's view: 0 nothing to show, 1 the card, 2 skipped (building behind the game: the corner line), 3 just
+  * finished after showing either (once); done / total builds, seconds left (< 0: not known yet) */
+ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
++	const int hs = __atomic_load_n(&hold_state, __ATOMIC_ACQUIRE);
++	if (hs) { *total = hold_total; *done = hold_n; *eta_s = -2; return hs; }
+ 	const int st = __atomic_load_n(&prep_state, __ATOMIC_ACQUIRE);
+ 	const int d = (int)__atomic_load_n(&prep_built, __ATOMIC_RELAXED);
+ 	*total = prep_total; *done = d < prep_total ? d : prep_total;
+@@ -5859,12 +6009,27 @@ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
+ 	return st == PREP_CARD ? 1 : st == PREP_BACKGROUND ? 2 : 0;
+ }
+ void gfx_gpu_shader_prep_skip(void) {   /* the card's Skip (any thread): the game goes on, the builds behind it */
+-	int c = PREP_CARD;
++	int c = 1; if (__atomic_compare_exchange_n(&hold_state, &c, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
++	c = PREP_CARD;
+ 	if (__atomic_compare_exchange_n(&prep_state, &c, PREP_BACKGROUND, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { fprintf(stderr, "    gpu: shader prep: skipped at %u of %d\n", __atomic_load_n(&prep_built, __ATOMIC_RELAXED), prep_total); prep_workers(0); }
+ }
++/* the game's own load screens (a handheld's loading picture goes over them: overlay.cpp craft_step): presents of a handful
++ * of draws (its turning arrows on black), and not a film's */
++static uint64_t load_since, film_seen;   /* (atomic) us */
++void gfx_gpu_film_seen(void) { __atomic_store_n(&film_seen, rc_us(), __ATOMIC_RELAXED); }   /* (a game's own hook, each frame of a film: packs/<title>/hooks.c) */
++static void load_note(void) {   /* each present */
++	static uint32_t last; static int few; const uint32_t d = __atomic_load_n(&draws_total, __ATOMIC_RELAXED), n = d - last; last = d;
++	const uint64_t now = rc_us();
++	if (n > 8 || now - __atomic_load_n(&film_seen, __ATOMIC_RELAXED) < 1500000) { few = 0; __atomic_store_n(&load_since, 0, __ATOMIC_RELAXED); }
++	else if (++few == 3) __atomic_store_n(&load_since, now, __ATOMIC_RELAXED);
++}
++double gfx_gpu_loading(void) {   /* seconds of a load screen so far, 0: none */
++	const uint64_t t = __atomic_load_n(&load_since, __ATOMIC_RELAXED);
++	return t ? (rc_us() - t) / 1e6 : 0;
++}
+ static void recipes_step(void);   /* (below) */
+ void gfx_gpu_shader_prep_tick(void) {   /* the window's loop, while the game is paused (under the lock): the warm-up goes on without presents */
+-	if (gpu() && rc.warm_phase && rc.warm_phase != 5) recipes_step();
++	if (gpu() && ((rc.warm_phase && rc.warm_phase != 5) || __atomic_load_n(&hold_state, __ATOMIC_ACQUIRE))) recipes_step();
+ }
+ static void warm_recipes_done(void) {   /* the recipes' warm-up is queued: the predicted shaders next, or done */
+ 	prep_finish();
+@@ -5992,7 +6157,7 @@ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
+ }
+ void gfx_gpu_draw(const GfxDraw *d) {
+ 	if (!gpu() || !scene_entry) { if (!gpu() || scene_soft) gfx_soft_draw(d); return; }   /* (no target and no software scene: nothing begun to draw into -- dropped) */
+-	disp_note(DISP_DRAWS);
++	disp_note(DISP_DRAWS); __atomic_add_fetch(&draws_total, 1, __ATOMIC_RELAXED);
+ 	if (ao_scene) ao_note_draw(d);   /* the main scene's camera, for its ambient occlusion */
+ 	if (d->clip_mode == 0x40000000u) return;   /* SCE_GXM_REGION_CLIP_ALL: nothing drawn (gfx_soft.c's record_tri agrees); scene_first_draw untouched so the next real draw still clears if it's the scene's first */
+ 	/* SCE_GXM_PRIMITIVE_POINTS: point sprites, expanded to quads on the CPU by gfx_soft.c's
+@@ -6077,16 +6242,18 @@ void gfx_gpu_draw(const GfxDraw *d) {
+ 	/* fetch mode 1 (no framebuffer read: Vulkan) and a FRAGCOLOR program whose use of the colour it reads is a
+ 	 * blend the blend unit can do (usse_fragment_fb_blend -- Uncharted's deferred lights add into the HDR target,
+ 	 * its particles alpha-blend into it in the shader): that variant and blend, instead of a copy of the whole
+-	 * target before the draw. A float target only (an 8-bit one clamps the source before blending, the Vita
+-	 * clamps the result) and no GXM blend of the draw's own. The Vita rounds each result to the target's format
++	 * target before the draw. No GXM blend of the draw's own. (An 8-bit target clamps the source before blending and
++	 * the Vita the result: the same colour for a source no less than 0. One draw's shapes over each other each blend, too, where
++	 * a copy before the draw showed them all the target as it was: LittleBigPlanet's text, a string a draw, lost half of each
++	 * letter under the next one's quad.) The Vita rounds each result to the target's format
+ 	 * (U2F10F10F10's 5-bit mantissas), the blend unit keeps F16 between draws: a little more precise.
+ 	 * RECOMP_GPU_NO_ADDITIVE=1: the copies. */
+ 	static int no_additive = -1; if (no_additive < 0) no_additive = getenv("RECOMP_GPU_NO_ADDITIVE") != 0;
+-	g_fzero_draw = fl && fl->frag_color_used && fetch_mode() == 1 && !no_additive && (scene_entry->kind == TK_F16 || scene_entry->kind == TK_HDR10)
++	g_fzero_draw = fl && fl->frag_color_used && fetch_mode() == 1 && !no_additive && (scene_entry->kind == TK_F16 || scene_entry->kind == TK_HDR10 || scene_entry->kind == TK_U8 || scene_entry->kind == TK_U8S)
+ 	               && !(d->blend.present && (d->blend.color_func || d->blend.alpha_func)) ? usse_fragment_fb_blend(fp) : 0;
+ 	if (g_fzero_draw) {
+ 		static uint32_t told[64]; static int ntold; uint32_t h = usse_program_hash(fp); int seen = 0;
+-		static const char *what[5] = { "", "adds to it: ONE/ONE", "adds to it, alpha replaced: ONE/ONE, alpha ONE/ZERO", "blends over it, alpha kept: ONE/ONE_MINUS_SRC_ALPHA", "blends over it: ONE/ONE_MINUS_SRC_ALPHA" };
++		static const char *what[6] = { "", "adds to it: ONE/ONE", "adds to it, alpha replaced: ONE/ONE, alpha ONE/ZERO", "blends over it, alpha kept: ONE/ONE_MINUS_SRC_ALPHA", "blends over it: ONE/ONE_MINUS_SRC_ALPHA", "blends over it, alpha faded: ONE/ONE_MINUS_SRC_ALPHA, alpha ZERO/ONE_MINUS_SRC_ALPHA" };
+ 		for (int i = 0; i < ntold; i++) if (told[i] == h) seen = 1;
+ 		if (!seen && ntold < 64) { told[ntold++] = h; fprintf(stderr, "    gpu: fragment %#x reads the framebuffer and %s blending, no copy\n", d->fprog, what[g_fzero_draw]); }
+ 	}
+@@ -6785,6 +6952,7 @@ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pi
+ 	}
+ 	gpu_frame_no++;   /* textures are re-checked against guest memory from here on */
+ 	if (gpu()) recipes_step();
++	load_note();
+ 	if (gpu()) {
+ 		GfxTarget t = { base, 0, width, height, pitch, 0 };
+ 		/* the display buffer as the game last rendered it: a U8U8U8U8 surface, plain or sRGB (the display scans out
+diff --git a/runtime/gfx/gpulock.c b/runtime/gfx/gpulock.c
+index 4f2a09d..6e03633 100644
+--- a/runtime/gfx/gpulock.c
++++ b/runtime/gfx/gpulock.c
+@@ -4,6 +4,7 @@
+ #include <pthread.h>
+ #include <sched.h>
+ #include <unistd.h>
++#include <stdlib.h>
+ 
+ static pthread_mutex_t gpu_m = PTHREAD_MUTEX_INITIALIZER;
+ void gpu_lock(void) { pthread_mutex_lock(&gpu_m); }
+@@ -22,6 +23,10 @@ bool gpu_wait_fences(SDL_GPUDevice *dev, bool wait_all, SDL_GPUFence *const *fen
+ 		for (Uint32 i = 0; i < n; i++) { int q = !fences[i] || SDL_QueryGPUFence(dev, fences[i]); done = wait_all ? done && q : done || q; }
+ 		gpu_unlock();
+ 		if (done || !n) return true;
++		/* RECOMP_GPU_FENCE_BLOCK=1 (an Android emulator's gfxstream Vulkan): a fence's status there moves only when something
++		 * waits on it, so a poll that has gone on for ~50 ms hands over to the real blocking wait (outside the lock) */
++		static int block = -1; if (block < 0) { const char *e = getenv("RECOMP_GPU_FENCE_BLOCK"); block = e && *e == '1'; }
++		if (block && k >= 500) return SDL_WaitForGPUFences(dev, wait_all, fences, n);
+ 		if (k < 16) sched_yield(); else usleep(100);
+ 	}
+ }
+diff --git a/runtime/gfx/usse.c b/runtime/gfx/usse.c
+index 8884d25..86b212b 100644
+--- a/runtime/gfx/usse.c
++++ b/runtime/gfx/usse.c
+@@ -1847,6 +1847,7 @@ void usse_preload_color(UsseInst *inst, const UsseFragLayout *fl, const float in
+  *   USSE_FB_ADD_REPLACE  K = 1 on red, green and blue; alpha K = 0                     -> ONE / ONE, alpha ONE / ZERO
+  *   USSE_FB_LERP_KEEP    one K (any, per pixel) on red, green and blue; alpha kept    -> ONE / ONE_MINUS_SRC_ALPHA, alpha ZERO / ONE
+  *   USSE_FB_LERP_OVER    one K on all four, alpha's X = 1 - K ("over")                 -> ONE / ONE_MINUS_SRC_ALPHA on all four
++ *   USSE_FB_LERP_FADE    one K on all four, alpha's X = 0                               -> ONE / ONE_MINUS_SRC_ALPHA, alpha ZERO / ONE_MINUS_SRC_ALPHA
+  * (ADD: the module runs the program once with zeros for the colour and outputs X; LERP: twice, 0 and 1, and
+  * outputs (X.rgb, 1 - K) -- usse_spirv_set_fetch_zero.)
+  * Decided by running it, not by reading it: the interpreter's own register and lane semantics (F16 halves,
+@@ -1872,31 +1873,41 @@ static void add_texfn(void *ctx, int unit, float u, float v, float w, float lod,
+ 	for (int k = 0; k < 4; k++) { h ^= bits[k]; h *= 0x85ebca6bu; h ^= h >> 13; }
+ 	for (int k = 0; k < 4; k++) { h = add_rng(&h); out[k] = (float)(h & 0xffff) / 32768.0f; }
+ }
++static uint32_t add_word01(uint32_t *s) {   /* two F16 halves and an F32 within 0-1 of each other: 0.5-0.95 as F32, its low half an F16 of about 0.06-1 */
++	float v = 0.02f + 0.9f * (float)(add_rng(s) & 0xffffff) / 16777216.0f;
++	uint32_t b; memcpy(&b, &v, 4); return (b & 0xffff0000u) | (0x3000u + add_rng(s) % 0xb00u);
++}
+ static int fb_log(void) { static int v = -1; if (v < 0) v = getenv("RECOMP_FB_BLEND_LOG") != 0; return v; }   /* RECOMP_FB_BLEND_LOG=1: each program's class, and what ruled the others out */
+ int usse_fragment_fb_blend(const UsseProgram *cp) {
+ 	UsseProgram *p = (UsseProgram *)cp;
+ 	if (p->additive) return p->additive - 1;
+ 	p->additive = 1;   /* (USSE_FB_NONE, cached as +1) */
+ 	const UsseFragLayout *fl = &p->fl;
+-	if (!p->is_fragment || !p->supported || !fl->frag_color_used || (fl->color_type != TY_F16 && fl->color_type != TY_F32)) return USSE_FB_NONE;
++	if (!p->is_fragment || !p->supported || !fl->frag_color_used || (fl->color_type != TY_F16 && fl->color_type != TY_F32 && fl->color_type != TY_U8)) return USSE_FB_NONE;
++	/* U8: the colour in and out is bytes, so inputs within 0-1 (what lies past it clamps), rounding of a step or two, and a
++	 * set where a colour comes out at 1 is no evidence (it may have been clamped there) */
++	const int u8 = fl->color_type == TY_U8;
+ 	for (int i = 0; i < p->nprim; i++) {
+ 		const UOp *op = &p->prim[i];
++		if (u8 && fb_log() && (op->pred_kind || op->op == OP_BR || op->op == OP_KILL || op->op == OP_DEPTHF || op->op == OP_LDST || op->op == OP_UNSUPPORTED)) fprintf(stderr, "usse: fb blend %#x: instruction %d: op %d, predicate %d\n", p->addr, i, op->op, op->pred_kind);
+ 		if (op->pred_kind || op->op == OP_BR || op->op == OP_KILL || op->op == OP_DEPTHF || op->op == OP_LDST || op->op == OP_UNSUPPORTED) return USSE_FB_NONE;
+ 	}
+ 	int sec_ok = 1; for (int i = 0; i < p->nsec; i++) if (p->sec[i].op == OP_LDST || p->sec[i].op == OP_UNSUPPORTED) sec_ok = 0;   /* (a secondary that reads memory isn't run: random SA stands in) */
+-	static const float A[4] = {0.375f, 0.625f, 1.25f, 0.875f}, B[4] = {24.0f, 40.0f, 12.0f, 3.0f};
+-	const float scale[6] = {0, 1, -1, 2, 1, -1}; const float *base[6] = {A, A, A, A, B, B};
++	static const float A_f[4] = {0.375f, 0.625f, 1.25f, 0.875f}, B_f[4] = {24.0f, 40.0f, 12.0f, 3.0f};
++	static const float A_b[4] = {60 / 255.0f, 100 / 255.0f, 80 / 255.0f, 120 / 255.0f}, B_b[4] = {200 / 255.0f, 160 / 255.0f, 180 / 255.0f, 140 / 255.0f};
++	const float *A = u8 ? A_b : A_f, *B = u8 ? B_b : B_f;
++	const float scale_f[6] = {0, 1, -1, 2, 1, -1}, scale_b[6] = {0, 1, 0.5f, 0.25f, 1, 0.5f}, *scale = u8 ? scale_b : scale_f; const float *base[6] = {A, A, A, A, B, B};
+ 	UsseTexRawFn raw_saved = g_texfn_raw; g_texfn_raw = 0;   /* (the backend's raw fetch would read our ctx as its own) */
+ 	int n = fl->color_comps > 0 ? fl->color_comps : 4, linear = 1;
+-	int add = 1, lerp = 1, a_keep = 1, a_add = 1, a_repl = 1, a_over = 1;   /* what every input set so far allows */
+-	float ulp = fl->color_type == TY_F16 ? 1.0f / 1024.0f : 1.0f / 1048576.0f;
++	int add = 1, lerp = 1, a_keep = 1, a_add = 1, a_repl = 1, a_over = 1, a_fade = 1;   /* what every input set so far allows */
++	float ulp = u8 ? 1.0f / 255.0f : fl->color_type == TY_F16 ? 1.0f / 1024.0f : 1.0f / 1048576.0f;
+ 	static UsseInst inst, tmpl; static UsseDraw d;
+ 	int valid = 0;
+-	for (int t = 0; t < 32 && linear && valid < 16; t++) {
++	for (int t = 0; t < (u8 ? 256 : 32) && linear && valid < 16; t++) {
+ 		uint32_t rs = 0x2545f491u * (uint32_t)(t + 1);
+ 		memset(&tmpl, 0, sizeof tmpl); memset(&d, 0, sizeof d);
+-		for (int k = 0; k < 160; k++) tmpl.pa[k].u = add_word(&rs, t & 1);
+-		for (int k = 0; k < 256; k++) d.sa[k].u = add_word(&rs, t & 1);
++		for (int k = 0; k < 160; k++) tmpl.pa[k].u = u8 ? add_word01(&rs) : add_word(&rs, t & 1);
++		for (int k = 0; k < 256; k++) d.sa[k].u = u8 ? add_word01(&rs) : add_word(&rs, t & 1);
+ 		literals_load(p, &d);
+ 		if (sec_ok && p->nsec) { memset(&inst, 0, sizeof inst); usse_run_secondary(p, &inst, &d); }
+ 		AddTex tc = { add_rng(&rs) };
+@@ -1908,6 +1919,12 @@ int usse_fragment_fb_blend(const UsseProgram *cp) {
+ 			usse_read_color(&inst, fl, out[r]);
+ 		}
+ 		int fin = 1; for (int c = 0; c < n; c++) if (!isfinite(out[0][c])) fin = 0;
++		if (u8) {   /* a colour clamped, or one the program's inputs left it all or nothing of: no evidence */
++			int some = 0;
++			for (int r = 0; r < 6; r++) for (int c = 0; c < 3 && c < n; c++) if (out[r][c] > 0.99f) fin = 0;
++			for (int c = 0; c < 3 && c < n; c++) if (fabsf(out[4][c] - out[0][c]) > 0.1f) some = 1;
++			if (!some) fin = 0;
++		}
+ 		if (!fin) continue;   /* inputs this program can't take: no evidence either way */
+ 		valid++;
+ 		float K[4] = {1, 1, 1, 1}, X[4] = {0, 0, 0, 0}, tk[4] = {0, 0, 0, 0};
+@@ -1930,8 +1947,10 @@ int usse_fragment_fb_blend(const UsseProgram *cp) {
+ 			if (fabsf(K[3] - 1) > tk[3] || fabsf(X[3]) > tol) a_keep = 0;
+ 			if (fabsf(K[3] - 1) > tk[3]) a_add = 0;
+ 			if (fabsf(K[3]) > tk[3]) a_repl = 0;
++			if (fabsf(K[3] - K[0]) > tk[3] + tk[0] || fabsf(X[3]) > tol) a_fade = 0;
+ 			if (fabsf(K[3] - K[0]) > tk[3] + tk[0] || fabsf(X[3] - (1 - K[0])) > tol + tk[0]) a_over = 0;
+ 		}
++		if (fb_log() && u8) fprintf(stderr, "usse: fb blend %#x: set %d K %.3f %.3f %.3f %.3f X %.3f %.3f %.3f %.3f\n", p->addr, t, K[0], K[1], K[2], K[3], X[0], X[1], X[2], X[3]);
+ 		if (fb_log() && !add && !lerp && linear) { fprintf(stderr, "usse: fb blend %#x: set %d K %g %g %g %g (+-%g %g %g %g)\n", p->addr, t, K[0], K[1], K[2], K[3], tk[0], tk[1], tk[2], tk[3]); }
+ 	}
+ 	if (valid < 8) { linear = 0; if (fb_log()) fprintf(stderr, "usse: fb blend %#x: %d input sets of 32 gave a finite colour\n", p->addr, valid); }
+@@ -1941,6 +1960,7 @@ int usse_fragment_fb_blend(const UsseProgram *cp) {
+ 	else if (linear && add && a_repl) cls = USSE_FB_ADD_REPLACE;
+ 	else if (linear && lerp && a_keep) cls = USSE_FB_LERP_KEEP;
+ 	else if (linear && lerp && a_over) cls = USSE_FB_LERP_OVER;
++	else if (linear && lerp && a_fade && n >= 4) cls = USSE_FB_LERP_FADE;
+ 	p->additive = (int8_t)(cls + 1);
+ 	if (fb_log()) fprintf(stderr, "usse: fb blend %#x: class %d (linear %d add %d lerp %d; alpha keep %d add %d replace %d over %d)\n", p->addr, cls, linear, add, lerp, a_keep, a_add, a_repl, a_over);
+ 	return cls;
+diff --git a/runtime/gfx/usse.h b/runtime/gfx/usse.h
+index b8cd9d2..6a5e740 100644
+--- a/runtime/gfx/usse.h
++++ b/runtime/gfx/usse.h
+@@ -160,7 +160,7 @@ void usse_preload_color(UsseInst *inst, const UsseFragLayout *fl, const float in
+ /* what a FRAGCOLOR_USED program does with the colour it reads, when the blend unit can do it instead (colour out =
+  * K * colour in + X; see usse.c): gfx_gpu.c runs such a program without the framebuffer and blends. Tested on the
+  * interpreter, cached. */
+-enum { USSE_FB_NONE, USSE_FB_ADD, USSE_FB_ADD_REPLACE, USSE_FB_LERP_KEEP, USSE_FB_LERP_OVER };
++enum { USSE_FB_NONE, USSE_FB_ADD, USSE_FB_ADD_REPLACE, USSE_FB_LERP_KEEP, USSE_FB_LERP_OVER, USSE_FB_LERP_FADE };
+ int usse_fragment_fb_blend(const UsseProgram *p);
+ 
+ /* vertex attribute -> PA: convert one attribute's raw memory value (already read into comps[]
+diff --git a/runtime/gfx/usse_spirv.c b/runtime/gfx/usse_spirv.c
+index 0c487e9..24e4d5f 100644
+--- a/runtime/gfx/usse_spirv.c
++++ b/runtime/gfx/usse_spirv.c
+@@ -256,9 +256,14 @@ uint32_t usse_spirv_vary_ncomp(const UsseVertexLayout *vl, int word) {
+ 	for (int k = k0; k < k1; k++) { int n; vary_sem(vl, k, &n); w |= (uint32_t)n << (3 * (k - k0)); }
+ 	return w;
+ }
++#ifdef __ANDROID__   /* native: a handheld's compiler took most of a second on each of the masked form's shaders, and they are several times the code; the bit lost is a half's last */
++#define F16_DEFAULT 2
++#else
++#define F16_DEFAULT 1
++#endif
+ static int f16_mode(void) {
+ 	static int m = -1;
+-	if (m < 0) { const char *e = getenv("RECOMP_GPU_F16"); m = !e || !*e || !strcmp(e, "masked") ? 1 : !strcmp(e, "native") ? 2 : 0; }
++	if (m < 0) { const char *e = getenv("RECOMP_GPU_F16"); m = !e || !*e ? F16_DEFAULT : !strcmp(e, "masked") ? 1 : !strcmp(e, "native") ? 2 : 0; }
+ 	return m;
+ }
+ static uint32_t half_to_float_spv(Spv *s, uint32_t h_u32) {
+@@ -297,6 +302,8 @@ static uint32_t half_to_float_spv(Spv *s, uint32_t h_u32) {
+  * screen. Denormals, flush-to-zero, overflow-to-infinity and NaN's quiet bit are all handled now,
+  * via OpSelect instead of real branches (this pass stays single-basic-block throughout). */
+ static uint32_t float_to_half_spv(Spv *s, uint32_t f) {
++	if (f16_mode() == 2)   /* (the high half packs the 0.0: zero; two instructions where masked is some twenty-five) */
++		return result3(s, &s->func, SpvOpExtInst, t_uint(s), s->glsl_ext, 58 /*PackHalf2x16*/, result2(s, &s->func, SpvOpCompositeConstruct, t_vec(s, t_float(s), 2), f, c_float(s, 0.0f)));
+ 	if (f16_mode()) {
+ 		uint32_t bits = result1(s, &s->func, SpvOpBitcast, t_uint(s), f), src = f;
+ 		uint32_t e = result3(s, &s->func, SpvOpBitFieldUExtract, t_uint(s), bits, c_uint(s, 23), c_uint(s, 8));
+diff --git a/runtime/net/net.c b/runtime/net/net.c
+index e533607..9bd6b53 100644
+--- a/runtime/net/net.c
++++ b/runtime/net/net.c
+@@ -169,12 +169,23 @@ void net_set_guest_errno(int host_errno) { WR32(errno_addr(), (uint32_t)vita_err
+ 
+ /* ---- sockets: Vita ids 1.. over host descriptors */
+ #define MAXSOCK 256
+-static struct { int used, fd, type, nbio; char name[32]; int mux; uint16_t vport, lport; struct sockaddr_in peer; uint16_t peer_vport; uint8_t hello; uint32_t hello_ip; } socks[MAXSOCK];
++static struct { int used, fd, type, nbio, dead; char name[32]; int mux; uint16_t vport, lport; struct sockaddr_in peer; uint16_t peer_vport; uint8_t hello; uint32_t hello_ip; } socks[MAXSOCK];
+ /* STREAM_P2P connections accepted but not yet reported: waiting for their preamble (below, before h_net_bind) */
+ enum { HELLO_LEN = 12, MAXSTAGE = 8 };
+ static int host_flags(uint32_t f);
+ static struct { int used, fd; uint32_t listener; uint64_t since; struct sockaddr_in from; } staged[MAXSTAGE];   /* (sock_lock) */
+ static pthread_mutex_t sock_lock = PTHREAD_MUTEX_INITIALIZER;
++/* an Android app without the INTERNET permission (the Thor build: offline for good) may not open an internet socket, not
++ * even on loopback: EPERM / EACCES. The game's socket is then a local datagram one nothing is connected to -- it polls,
++ * hears nothing and reaches nobody, as on a network with no one on it. LittleBigPlanet's game host thread retried a
++ * refused socket forever, behind its "Connecting..." screen (2026-12-10). */
++static int dead_socket(void) {
++#ifdef __ANDROID__
++	if (errno == EPERM || errno == EACCES) return (int)socket(AF_UNIX, SOCK_DGRAM, 0);
++#endif
++	return -1;
++}
++static int sock_dead(uint32_t id) { return id > 0 && id < MAXSOCK && socks[id].used && socks[id].dead; }
+ static int sock_fd(uint32_t id) { return id > 0 && id < MAXSOCK && socks[id].used ? socks[id].fd : -1; }
+ int net_socket_fd(uint32_t id) { return sock_fd(id); }
+ 
+@@ -408,21 +419,22 @@ static void h_net_socket(Cpu *c) {   /* (name, domain, type, protocol) */
+ 	uint16_t lport = 0;
+ 	/* P2P: the loopback socket its port's mux delivers to; raw ICMP (np_matching2's signaling opens one and gives up
+ 	 * without it): one that sends nowhere and hears nothing, as on a network that answers no pings */
+-	int fd = type == 6 || type == 3 ? loopback_socket(&lport) : (int)socket(AF_INET, htype, 0);
+-	if (fd < 0) { SOCK_ERRNO(); RET(fail_host()); return; }
++	int fd = type == 6 || type == 3 ? loopback_socket(&lport) : (int)socket(AF_INET, htype, 0), dead = 0;
++	if (fd < 0) { SOCK_ERRNO(); fd = dead_socket(); dead = fd >= 0; }
++	if (fd < 0) { RET(fail_host()); return; }
+ #ifdef SO_NOSIGPIPE
+ 	{ int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); }
+ #endif
+ 	pthread_mutex_lock(&sock_lock);
+ 	int id; for (id = 1; id < MAXSOCK && socks[id].used; id++) {}
+ 	if (id < MAXSOCK) {
+-		socks[id].used = 1; socks[id].fd = fd; socks[id].type = type; socks[id].nbio = 0; snprintf(socks[id].name, sizeof socks[id].name, "%s", A0 ? (const char *)G(A0) : "");
++		socks[id].used = 1; socks[id].fd = fd; socks[id].type = type; socks[id].nbio = 0; socks[id].dead = dead; snprintf(socks[id].name, sizeof socks[id].name, "%s", A0 ? (const char *)G(A0) : "");
+ 		socks[id].mux = -1; socks[id].vport = 0; socks[id].lport = lport; socks[id].peer_vport = 0; memset(&socks[id].peer, 0, sizeof socks[id].peer);
+ 		socks[id].hello = 0; socks[id].hello_ip = 0;
+ 	}
+ 	pthread_mutex_unlock(&sock_lock);
+ 	if (id == MAXSOCK) { CLOSESOCK(fd); RET(fail(24)); return; }
+-	if (net_log()) fprintf(stderr, "    net: socket %d '%s' type %d (fd %d)\n", id, socks[id].name, type, fd);
++	if (net_log()) fprintf(stderr, "    net: socket %d '%s' type %d (fd %d)%s\n", id, socks[id].name, type, fd, dead ? ": no network allowed, a dead one" : "");
+ 	RET(id);
+ }
+ static void h_net_close(Cpu *c) {
+@@ -477,6 +489,7 @@ static int stage_take(uint32_t listener, struct sockaddr_in *sa, uint16_t *vport
+ }
+ static void h_net_bind(Cpu *c) {
+ 	int fd = sock_fd(A0); if (fd < 0 || !A1) { RET(fail(9)); return; }
++	if (sock_dead(A0)) { RET(0); return; }
+ 	if (is_p2p(A0)) { p2p_bind(c); return; }
+ 	if (socks[A0].type == 3) { RET(0); return; }
+ 	struct sockaddr_in sa; to_host_addr(A1, &sa); char s[48];
+diff --git a/runtime/platform/platform_posix.c b/runtime/platform/platform_posix.c
+index f051b47..7417d1e 100644
+--- a/runtime/platform/platform_posix.c
++++ b/runtime/platform/platform_posix.c
+@@ -14,13 +14,26 @@
+ #include <sys/resource.h>
+ #if !defined(__ANDROID__)
+ #include <execinfo.h>
++#else
++#include <sys/prctl.h>
++#include <unwind.h>
++#include <dlfcn.h>
+ #endif
+ 
+ void *plat_reserve(size_t bytes) {
+ 	void *p = mmap(0, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+ 	return p == MAP_FAILED ? 0 : p;
+ }
+-void plat_thread_name(char *buf, size_t n) { if (!n) return; buf[0] = 0; pthread_getname_np(pthread_self(), buf, n); }
++void plat_thread_name(char *buf, size_t n) {
++	if (!n) return; buf[0] = 0;
++#if defined(__ANDROID__)
++	/* bionic has no pthread_getname_np; the kernel's name is the same one pthread_setname_np sets (16 bytes at most) */
++	if (n < 16) return;
++	prctl(PR_GET_NAME, buf, 0, 0, 0);
++#else
++	pthread_getname_np(pthread_self(), buf, n);
++#endif
++}
+ int plat_protect(void *p, size_t bytes, int writable) { return mprotect(p, bytes, writable < 0 ? PROT_NONE : writable ? PROT_READ | PROT_WRITE : PROT_READ); }
+ size_t plat_page_size(void) { long ps = sysconf(_SC_PAGESIZE); return ps > 0 ? (size_t)ps : 4096; }
+ 
+@@ -49,12 +62,28 @@ static void install(void) {
+ }
+ void plat_add_fault_hook(PlatFaultHook hook) { install(); if (nhooks < MAX_HOOKS) hooks[nhooks++] = hook; }
+ void plat_set_crash_handler(PlatCrashFn fn) { crash_fn = fn; install(); }
++#if defined(__ANDROID__)
++struct Bt { FILE *f; int n; };
++static _Unwind_Reason_Code bt_cb(struct _Unwind_Context *ctx, void *arg) {
++	struct Bt *b = arg;
++	uintptr_t pc = (uintptr_t)_Unwind_GetIP(ctx);
++	if (!pc) return _URC_END_OF_STACK;
++	Dl_info di;
++	if (dladdr((void *)pc, &di) && di.dli_sname)
++		fprintf(b->f, "  %s+0x%lx (%s)\n", di.dli_sname, (unsigned long)(pc - (uintptr_t)di.dli_saddr), di.dli_fname ? di.dli_fname : "?");
++	else
++		fprintf(b->f, "  %p\n", (void *)pc);
++	return ++b->n < 48 ? _URC_NO_REASON : _URC_END_OF_STACK;
++}
++#endif
+ void plat_backtrace(FILE *f) {
+ #if !defined(__ANDROID__)
+ 	void *bt[48]; int n = backtrace(bt, 48);
+ 	fflush(f); backtrace_symbols_fd(bt, n, fileno(f));
+ #else
+-	(void)f;
++	struct Bt b = { f, 0 };
++	_Unwind_Backtrace(bt_cb, &b);
++	fflush(f);
+ #endif
+ }
+ 
+diff --git a/runtime/ui/overlay.cpp b/runtime/ui/overlay.cpp
+index 276150e..f234960 100644
+--- a/runtime/ui/overlay.cpp
++++ b/runtime/ui/overlay.cpp
+@@ -51,6 +51,10 @@
+ #include "commondlg.h"
+ #include "savedlg.h"
+ #include "ui_theme.h"
++#include "thor_lang.h"
++#include "craft_load.h"
++#include <sys/stat.h>
++static ImFont *g_hand;
+ #include "languages.h"
+ #define STBI_NO_STDIO
+ #include "third_party/stb/stb_image.h"   /* (its implementation: runtime/media/jpeg.c) */
+@@ -70,6 +74,7 @@ extern "C" {
+ int net_online(void); const char *net_online_needs(void);
+ /* display.c */
+ void display_set_paused(int on);
++extern "C" int window_thor(void);
+ /* window.c */
+ int window_get_aspect(void); void window_set_aspect(int mode);
+ int window_get_fullscreen(void); void window_set_fullscreen(int on);
+@@ -84,7 +89,7 @@ int gfx_gpu_hud_supported(void);   /* the game names its HUD draws (RECOMP_HUD_D
+ int gfx_gpu_ssao_supported(void);   /* the game names its main 3D scene (RECOMP_SSAO): the ambient occlusion rows apply */
+ int gfx_gpu_fsr_supported(void);   /* the game's pack verified FSR 3.1 (RECOMP_FSR_SUPPORTED): the anti-aliasing row offers it */
+ int gfx_gpu_target_scale_supported(void);   /* the game names buffers it draws below the screen's resolution (RECOMP_TARGET_SCALE) */
+-int gfx_gpu_shader_prep(int *done, int *total, double *eta_s); void gfx_gpu_shader_prep_skip(void);   /* the shader prep card's state (build_prep) */
++double gfx_gpu_loading(void); int gfx_gpu_shader_prep(int *done, int *total, double *eta_s); void gfx_gpu_shader_prep_skip(void);   /* the shader prep card's state (build_prep) */
+ int display_pstv_looked(void);   /* display.c: the game asked for a PS TV's pad (the controller layout row applies) */
+ /* window.c: the swapchain's size in pixels (0 x 0 before the first frame); wider aspect support */
+ void window_pixel_size(uint32_t *w, uint32_t *h);
+@@ -131,7 +136,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
+ 	ImGuiIO &io = ImGui::GetIO();
+ 	io.IniFilename = nullptr;   /* never write imgui.ini into the game's own run directory */
+ 	/* (keyboard/gamepad navigation: set per frame in render_frame -- on with the full menu only) */
+-	ui::load_system_font(io);   /* an explicit face: without one, ImGui 1.92's own automatic choice (vector vs. bitmap)
++	ui::load_system_font(io);
++	{ struct stat st; static const char hand[] = "/system/fonts/ComingSoon.ttf"; if (stat(hand, &st) == 0) g_hand = io.Fonts->AddFontFromFileTTF(hand);
++		static const char more[] = "/system/fonts/Roboto-Regular.ttf"; ImFontConfig fc; fc.MergeMode = true;   /* (the letters it lacks: Polish, Russian) */
++		if (g_hand && stat(more, &st) == 0) io.Fonts->AddFontFromFileTTF(more, 0.0f, &fc); }   /* (Android's handwriting: the loading picture's) */
++	   /* an explicit face: without one, ImGui 1.92's own automatic choice (vector vs. bitmap)
+ 		depends on a DPI scale the headless path never sets, and picks a degenerate (zero-size) one */
+ 	ui::apply(15.0f, 1.0f);     /* the launcher's look (ui_theme.h), a point smaller: the menu sits over a 960x544 game */
+ 	g_has_window = window != nullptr; g_window = window;
+@@ -281,6 +290,13 @@ static const char *const g_shortcuts[][3] = {
+ 	{"Mark the log (for a bug report: \"that just happened\")", "F5", "\u2014"},
+ 	{"Recentre the gyro", "\u2014", "R3"},
+ };
++/* the AYN Thor: no keyboard, no mouse, no PS button -- its own buttons, and the lower screen's drawer */
++static const char *const g_shortcuts_thor[][3] = {
++	{"This menu (pauses the game)", "", "Select + Start together"},
++	{"The game's settings", "", "The gear on the lower screen"},
++	{"Rear touch panel", "", "The lower screen, or hold L2 and touch the top one"},
++	{"Recentre the gyro", "", "R3"},
++};
+ static void volume_slider(void) {   /* (the bar's Game menu) */
+ 	prefs_load();
+ 	float pct = P.vol * 100.0f;
+@@ -470,24 +486,26 @@ static void page_game(void) {
+ extern "C" int camera_light(void); extern "C" void camera_light_set(int on);
+ static void section_label(const char *s) { ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.4f)); ImGui::PushStyleColor(ImGuiCol_Text, ui::accent); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); }
+ static void reference_table(const char *id, int (*count)(void), void (*row)(int, const char **, const char **, const char **)) {
+-	if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
+-	ImGui::TableSetupColumn("Action"); ImGui::TableSetupColumn("Keyboard and mouse"); ImGui::TableSetupColumn("Controller");
++	const bool th = window_thor();
++	if (!ImGui::BeginTable(id, th ? 2 : 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
++	ImGui::TableSetupColumn("Action"); if (!th) ImGui::TableSetupColumn("Keyboard and mouse"); ImGui::TableSetupColumn(th ? "AYN Thor" : "Controller");
+ 	ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
+ 	for (int i = 0, n = count(); i < n; i++) {
+ 		const char *a, *k, *p; row(i, &a, &k, &p);
+ 		ImGui::TableNextRow();
+ 		ImGui::TableNextColumn(); ImGui::TextWrapped("%s", a);
+-		ImGui::TableNextColumn(); ImGui::TextWrapped("%s", k);
++		if (!th) { ImGui::TableNextColumn(); ImGui::TextWrapped("%s", k); }
+ 		ImGui::TableNextColumn(); ImGui::TextWrapped("%s", p);
+ 	}
+ 	ImGui::EndTable();
+ }
+-static int shortcuts_count(void) { return (int)(sizeof g_shortcuts / sizeof g_shortcuts[0]); }
+-static void shortcuts_row(int i, const char **a, const char **k, const char **p) { *a = g_shortcuts[i][0]; *k = g_shortcuts[i][1]; *p = g_shortcuts[i][2]; }
++static int shortcuts_count(void) { return window_thor() ? (int)(sizeof g_shortcuts_thor / sizeof g_shortcuts_thor[0]) : (int)(sizeof g_shortcuts / sizeof g_shortcuts[0]); }
++static void shortcuts_row(int i, const char **a, const char **k, const char **p) { const char *const *t = window_thor() ? g_shortcuts_thor[i] : g_shortcuts[i]; *a = t[0]; *k = t[1]; *p = t[2]; }
+ static void page_controls(void) {
+ 	prefs_load();
+ 	section_label("Input");
+ 	if (ui::rows_begin("input")) {
++		if (!window_thor()) {   /* (a keyboard and a mouse: not on the Thor) */
+ 		ui::row("Play with", window_kbm_active() ? "Keyboard and mouse in use. Hold Alt (Option) to free the cursor -- it is then the touch screen."
+ 		                                          : "Controller in use. Automatic follows the last device you touch.");
+ 		{	static const char *const ids[3] = {"auto", "pad", "kbm"}, *const names[3] = {"Automatic##in", "Controller##in", "Keyboard & mouse##in"};
+@@ -504,6 +522,7 @@ static void page_controls(void) {
+ 		  if (ImGui::SliderFloat("##ms", &sens, 0.1f, 5.0f, "%.2f×", ImGuiSliderFlags_Logarithmic)) { settings_set_float("mouse_sens", sens); settings_save(); } }
+ 		ui::row("Invert vertical look");
+ 		{ bool inv = settings_int("mouse_invert", 0) != 0; if (ui::toggle("mi", &inv)) { settings_set_int("mouse_invert", inv ? 1 : 0); settings_save(); } }
++		}
+ 		ui::row("L and R buttons", "The shoulder pair that is the game's L and R (aim and fire in a shooter). The other pair holds the touch cursor, or is L2 and R2 in a PS TV layout.");
+ 		{ const char *b, *tr; shoulder_names(&b, &tr); char n0[40], n1[40]; snprintf(n0, sizeof n0, "Triggers (%s)##sb", tr); snprintf(n1, sizeof n1, "Bumpers (%s)##sb", b);
+ 		  const char *const names[2] = {n0, n1}; char cur[16]; int v = !strcmp(settings_str("shoulder_buttons", "triggers", cur, sizeof cur), "bumpers");
+@@ -524,6 +543,7 @@ static void page_controls(void) {
+ 		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2f×")) set_gyro_sens(P.gyro_sens);
+ 		ui::row("Recentre", "Makes the way the controller points now the centre. R3 does the same.");
+ 		if (ImGui::Button("Recentre the gyro")) motion_recenter();
++		if (!window_thor()) {
+ 		ui::row("Rear camera", "What the Vita's camera sees -- Uncharted's parchment puzzles want a light. F7 switches the lamp.");
+ 		{	static const char *const ids[3] = {"light", "webcam", "dark"}, *const names[3] = {"A lamp##cam", "This computer's camera##cam", "Darkness##cam"};
+ 			char cur[16]; settings_str("camera", "light", cur, sizeof cur);
+@@ -531,14 +551,16 @@ static void page_controls(void) {
+ 			if (ui::segmented(names, 3, &v)) { settings_set_str("camera", ids[v]); settings_save(); }
+ 			if (v == 0) { bool lit = camera_light() != 0; ImGui::SameLine(); ImGui::TextDisabled("lamp"); ImGui::SameLine(); if (ui::toggle("lamp", &lit)) camera_light_set(lit ? 1 : 0); }
+ 		}
++		}
+ 		ui::rows_end();
+ 	}
+ 	section_label("Buttons");
+ 	window_set_pad_labeller(pad_input_label);
+ 	if (g_prebind_end > 0 && --g_prebind_end == 0) g_prebind = -1;
+ 	if (ImGui::BeginTable("binds", 5, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+-		ImGui::TableSetupColumn("Action"); ImGui::TableSetupColumn("Key"); ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+-		ImGui::TableSetupColumn("Controller"); ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
++		const bool th = window_thor();
++		ImGui::TableSetupColumn("Action"); ImGui::TableSetupColumn("Key", th ? ImGuiTableColumnFlags_Disabled : 0); ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed | (th ? ImGuiTableColumnFlags_Disabled : 0));
++		ImGui::TableSetupColumn(th ? "Button" : "Controller"); ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+ 		ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
+ 		const int nk = window_kb_count(), na = window_pad_count();
+ 		for (int i = 0; i < nk + (na - (nk - 4)); i++) {   // (the keys' rows; the pad's, from Cross on, share them; then the pad-only ones)
+@@ -548,7 +570,7 @@ static void page_controls(void) {
+ 			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
+ 			if (kb) { const char *k = window_kb_key_name(i); if (g_rebind == i) ImGui::TextColored(ui::accent, "Press a key…"); else ui::chip(k && *k ? k : "none", ui::text); }
+ 			ImGui::TableNextColumn();
+-			if (kb && ImGui::Button("Change")) { g_rebind = i; g_prebind = -1; g_prebind_end = 0; }
++			if (kb && !th && ImGui::Button("Change")) { g_rebind = i; g_prebind = -1; g_prebind_end = 0; }
+ 			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
+ 			if (a >= 0) { const int in = window_pad_input(a); if (g_prebind == a) ImGui::TextColored(ui::accent, "Press a button…"); else ui::chip(pad_input_label(in), in < 0 ? ui::muted : ui::text); }
+ 			ImGui::TableNextColumn();
+@@ -561,10 +583,12 @@ static void page_controls(void) {
+ 		}
+ 		ImGui::EndTable();
+ 	}
+-	if (g_rebind >= 0 || g_prebind >= 0) ImGui::TextDisabled("Esc cancels. The menu's own F10 and Guide can't be bound.");
++	if (g_rebind >= 0 || g_prebind >= 0) ImGui::TextDisabled(window_thor() ? "Select + Start, which opens this menu, can't be bound." : "Esc cancels. The menu's own F10 and Guide can't be bound.");
+ 	else if (g_bind_note[0]) ImGui::TextDisabled("%s", g_bind_note);
+-	if (ImGui::Button("Reset keys to the defaults")) { window_kb_reset(); g_rebind = -1; }
+-	ImGui::SameLine(); if (ImGui::Button("Reset controller buttons")) { window_pad_reset(); g_prebind = -1; g_prebind_end = 0; g_bind_note[0] = 0; }
++	if (window_thor()) ;
++	else if (ImGui::Button("Reset keys to the defaults")) { window_kb_reset(); g_rebind = -1; }
++	if (!window_thor()) ImGui::SameLine();
++	if (ImGui::Button(window_thor() ? "Reset buttons" : "Reset controller buttons")) { window_pad_reset(); g_prebind = -1; g_prebind_end = 0; g_bind_note[0] = 0; }
+ 	if (ui::rows_begin("bindscope")) {
+ 		ui::row("Different buttons for this game", "Off: every game uses the same keys and controller buttons. On: this game keeps its own, starting from the ones now.");
+ 		{ bool own = window_binds_own() != 0; if (ui::toggle("bo", &own)) window_binds_set_own(own ? 1 : 0); }
+@@ -583,20 +607,20 @@ static void page_help(void) {
+ 		ImVec2 p = ImGui::GetCursorScreenPos(); const float h = ImGui::GetFontSize() * 1.5f;
+ 		ImGui::Dummy(ImVec2(ui::wordmark(ImGui::GetWindowDrawList(), p, h), h));
+ 	}
+-	ImGui::TextWrapped("Project Nativ: this PS Vita game, statically recompiled to native code, running on this computer's own CPU and GPU.");
++	ImGui::TextWrapped("Project Nativ: this PS Vita game, statically recompiled to native code, running on this %s's own CPU and GPU.", window_thor() ? "console" : "computer");
+ 	const char *title = std::getenv("RECOMP_TITLE");
+ 	int v = SDL_GetVersion();
+ 	ImGui::TextDisabled("%s  ·  Dear ImGui %s  ·  SDL %d.%d.%d", title && *title ? title : "unknown title", IMGUI_VERSION, SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v), SDL_VERSIONNUM_MICRO(v));
+ 	ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.3f));
+-	ui::muted_wrapped("The menu bar: move the mouse to the top edge of the window (or tap the tab there). This menu: F10, or the PS button; the game pauses while it's up.");
++	ui::muted_wrapped(window_thor() ? "This menu: Select + Start together; the game pauses while it's up." : "The menu bar: move the mouse to the top edge of the window (or tap the tab there). This menu: F10, or the PS button; the game pauses while it's up.");
+ }
+ 
+ /* ---- the full menu (build_ui): a panel over the paused, dimmed game -- the game's name and a Paused chip, the
+  * sections down the side, the page, and Resume / Capture / Quit at the foot */
+ enum { TAB_DISPLAY, TAB_PERF, TAB_GAME, TAB_CONTROLS, TAB_HELP, TAB_N };
+ static const char *const g_tab_names[TAB_N] = {"Display", "Performance", "Game", "Controls", "Help"};
+-static const char *const g_tab_blurbs[TAB_N] = {"Resolution, picture and image quality", "Frame rate and on-screen stats",
+-	"Frame rate, view and detail options, volume", "Keyboard, mouse, controller, gyro and camera", "Shortcuts and about"};
++static const char *const *tab_blurbs(void) { static const char *const t[TAB_N] = {"Resolution, picture and image quality", "Frame rate and on-screen stats",
++	"Frame rate, view and detail options, volume", window_thor() ? "Buttons, sticks and gyro" : "Keyboard, mouse, controller, gyro and camera", "Shortcuts and about"}; return t; }
+ static int g_select_tab = -1;   /* the bar asked for this page (open_page): selected on the menu's next frame, then -1 */
+ static int g_section = TAB_DISPLAY;
+ static void open_page(int tab) { g_select_tab = tab; overlay_open(); }
+@@ -652,7 +676,7 @@ static void build_ui(void) {
+ 	ImGui::BeginChild("page", ImVec2(0, -foot), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+ 	ImGui::PopStyleColor();
+ 	ui::heading(g_tab_names[g_section], em * 1.25f);
+-	ImGui::TextDisabled("%s", g_tab_blurbs[g_section]);
++	ImGui::TextDisabled("%s", tab_blurbs()[g_section]);
+ 	if (focus_page) { ImGui::SetKeyboardFocusHere(); focus_page = false; }   /* (the page's first control) */
+ 	ImGui::Dummy(ImVec2(0, em * 0.2f));
+ 	static void (*const pages[TAB_N])(void) = {page_display, page_performance, page_game, page_controls, page_help};
+@@ -660,8 +684,9 @@ static void build_ui(void) {
+ 	ImGui::EndChild();
+ 	/* the foot */
+ 	ImGui::Dummy(ImVec2(0, em * 0.15f));
+-	if (ImGui::Button("Capture frame (F12)")) g_want_capture = true;
+-	if (SDL_HasGamepad()) { const char *b, *tr; shoulder_names(&b, &tr); ImGui::SameLine(); ImGui::TextDisabled("%s: sections   Esc, F10 or the PS button closes this menu", b); }
++	if (!window_thor() && ImGui::Button("Capture frame (F12)")) g_want_capture = true;
++	if (window_thor()) { const char *b, *tr; shoulder_names(&b, &tr); ImGui::TextDisabled("%s: sections   Select + Start closes this menu", b); }
++	else if (SDL_HasGamepad()) { const char *b, *tr; shoulder_names(&b, &tr); ImGui::SameLine(); ImGui::TextDisabled("%s: sections   Esc, F10 or the PS button closes this menu", b); }
+ 	else { ImGui::SameLine(); ImGui::TextDisabled("Esc, F10 or the PS button closes this menu"); }
+ 	const char *quit = quit_label();
+ 	float qw = ImGui::CalcTextSize(quit).x + ImGui::GetStyle().FramePadding.x * 2;
+@@ -706,8 +731,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
+ static void menu_game(void) {
+ 	if (ImGui::MenuItem(g_paused ? "Resume" : "Pause")) overlay_set_paused(!g_paused);
+ 	ImGui::TextUnformatted("Volume"); ImGui::SameLine(); volume_slider();
+-	if (ImGui::MenuItem("Capture frame", "F12")) g_want_capture = true;
+-	if (ImGui::MenuItem("Full menu…", "F10")) overlay_open();
++	if (ImGui::MenuItem("Capture frame", window_thor() ? nullptr : "F12")) g_want_capture = true;
++	if (ImGui::MenuItem("Full menu…", window_thor() ? "Select + Start" : "F10")) overlay_open();
+ 	ImGui::Separator();
+ 	if (ImGui::MenuItem(quit_label())) g_want_quit = true;
+ }
+@@ -922,8 +947,8 @@ static void build_toasts(float w, float hgt, double t) {
+ }
+ /* Game > Pause (not the menu): the picture stays, with this over it */
+ static void build_pause_banner(float w, float hgt) {
+-	ImFont *font = ImGui::GetFont(); const float fs = ImGui::GetFontSize() * 2.0f;
+-	static const char l1[] = "PAUSED", l2[] = "Game > Resume in the menu bar (mouse to the top), or F10";
++	ImFont *font = ImGui::GetFont(); const float fs = ImGui::GetFontSize() * (window_thor() ? 4.0f : 2.0f);
++	const char *const l1 = window_thor() ? thorlang::tr(thorlang::PAUSED) : "PAUSED", *const l2 = window_thor() ? thorlang::tr(thorlang::RESUME) : "Game > Resume in the menu bar (mouse to the top), or F10";
+ 	const ImVec2 s1 = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, l1), s2 = font->CalcTextSizeA(fs * 0.5f, FLT_MAX, 0.0f, l2);
+ 	const float pad = 12, bw = fmaxf(s1.x, s2.x) + 2 * pad, bh = s1.y + s2.y + 3 * pad;
+ 	const ImVec2 p0(w * 0.5f - bw * 0.5f, hgt * 0.5f - bh * 0.5f), p1(p0.x + bw, p0.y + bh);
+@@ -1027,7 +1052,7 @@ static void build_save_dialog(float w, float hgt) {
+ 		if (ok && v.nrows) { answer = g_sd_sel; answered = true; }
+ 		ImGui::Separator();
+ 		if (ImGui::Button("Back") || back) { answer = SAVEDLG_CANCEL; answered = true; }
+-		ImGui::SameLine(); ImGui::TextDisabled("  Cross / Enter: choose    Circle / Esc: back");
++		ImGui::SameLine(); ImGui::TextDisabled(window_thor() ? "  Cross: choose    Circle: back" : "  Cross / Enter: choose    Circle / Esc: back");
+ 	} else if (kind == SAVEDLG_YESNO) {
+ 		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.msg[0] ? v.msg : "Continue?"); ImGui::PopTextWrapPos();
+ 		ImGui::Spacing();
+@@ -1043,7 +1068,7 @@ static void build_save_dialog(float w, float hgt) {
+ 		}
+ 		if (ok) { answer = g_sd_sel ? SAVEDLG_NO : SAVEDLG_YES; answered = true; }
+ 		if (back) { answer = SAVEDLG_CANCEL; answered = true; }
+-		ImGui::SameLine(); ImGui::TextDisabled("  Cross / Enter    Circle / Esc: back");
++		ImGui::SameLine(); ImGui::TextDisabled(window_thor() ? "  Cross    Circle: back" : "  Cross / Enter    Circle / Esc: back");
+ 	} else {   /* SAVEDLG_WAIT: the game closes it */
+ 		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.msg[0] ? v.msg : "Please wait..."); ImGui::PopTextWrapPos();
+ 		if (v.percent >= 0) ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0));
+@@ -1108,7 +1133,8 @@ static void build_msg_dialog(float w, float hgt) {
+ 		}
+ 		if (ok) answer = g_md_sel;
+ 		if (back) answer = v.back;
+-		ImGui::TextDisabled(v.back >= 0 ? (v.enter_circle ? "Circle / Enter: choose    Cross / Esc: back" : "Cross / Enter: choose    Circle / Esc: back")
++		if (window_thor()) ImGui::TextDisabled(v.back >= 0 ? (v.enter_circle ? "Circle: choose    Cross: back" : "Cross: choose    Circle: back") : (v.enter_circle ? "Circle: choose" : "Cross: choose"));
++		else ImGui::TextDisabled(v.back >= 0 ? (v.enter_circle ? "Circle / Enter: choose    Cross / Esc: back" : "Cross / Enter: choose    Circle / Esc: back")
+ 		                                : (v.enter_circle ? "Circle / Enter: choose" : "Cross / Enter: choose"));
+ 	}
+ 	ImGui::End();
+@@ -1170,17 +1196,33 @@ static void build_ime_dialog(float w, float hgt) {
+ 	bool ok = (enter && !multi) || pad_ok, cancelled = cancel;
+ 	if (ImGui::Button(label, ImVec2(100 * s, 0))) ok = true;
+ 	ImGui::SameLine(); if (ImGui::Button("Cancel", ImVec2(100 * s, 0))) cancelled = true;
+-	ImGui::TextDisabled(v.enter_circle ? "Enter or Circle: %s    Esc or Cross: cancel" : "Enter or Cross: %s    Esc or Circle: cancel", label);
++	if (window_thor()) ImGui::TextDisabled(v.enter_circle ? "Circle: %s    Cross: cancel" : "Cross: %s    Circle: cancel", label);
++	else ImGui::TextDisabled(v.enter_circle ? "Enter or Circle: %s    Esc or Cross: cancel" : "Enter or Cross: %s    Esc or Circle: cancel", label);
+ 	ImGui::End();
+ 	if (ok) imedlg_answer(g_ime_seq, 1, g_ime_buf);
+ 	else if (cancelled) imedlg_answer(g_ime_seq, 0, "");
+ }
++/* the loading picture (craft_load.h): up while the game is held for a place's builds, after a third of a second of it, then
++ * away over the game going on */
++static float g_craft, g_craft_done; static double g_craft_since = -1, g_craft_t0;
++static void craft_step(bool held, float done) {
++	const ImGuiIO &io = ImGui::GetIO(); const double t = ImGui::GetTime(); const float dt = fminf(io.DeltaTime, 0.05f);
++	if (!held) g_craft_since = -1; else if (g_craft_since < 0) { g_craft_since = t; if (g_craft <= 0) { g_craft_t0 = t; g_craft_done = 0; } }
++	const bool up = held && t - g_craft_since > 0.35;
++	if (held) g_craft_done += (fmaxf(done, g_craft_done) - g_craft_done) * fminf(1, dt * 6); else if (g_craft > 0) g_craft_done += (1 - g_craft_done) * fminf(1, dt * 14);
++	g_craft = up ? fminf(1, g_craft + dt / 0.9f) : fmaxf(0, g_craft - dt / 0.6f);
++	craftload::draw(ImGui::GetBackgroundDrawList(), g_hand ? g_hand : ImGui::GetFont(), io.DisplaySize.x, io.DisplaySize.y, (float)(t - g_craft_t0), g_craft, g_craft_done);
++}
+ /* everything the closed state shows, and the bar's state machine (see the file's header comment) */
+ static void build_closed(void) {
+ 	ImGuiIO &io = ImGui::GetIO();
+ 	const float w = io.DisplaySize.x, hgt = io.DisplaySize.y, dt = io.DeltaTime;
+ 	const double t = ImGui::GetTime();
+ 	g_bar_h = 0;
++	if (g_has_window && window_thor()) {
++		const double l = g_paused ? 0 : gfx_gpu_loading();
++		if (l > 0 || g_craft > 0 || g_craft_since >= 0) craft_step(l > 0.2, l > 0.2 ? 1 - expf(-(float)l / 9) : 1);
++	}
+ 	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+ 	if (g_dismiss_req) {   /* Escape: the menus close, the bar leaves, and the pointer sitting in the top zone doesn't bring it straight back */
+ 		g_dismiss_req = false;
+@@ -1190,9 +1232,9 @@ static void build_closed(void) {
+ 	if (g_has_window) {
+ 		if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
+ 			g_toast_checked = true;
+-			if (!settings_has("touch_intro_shown")) {   /* the player's first game: the touch card first (it says where the menu is too) */
++			if (!settings_has("touch_intro_shown") && !window_thor()) {   /* (the Thor's app shows its own card) */   /* the player's first game: the touch card first (it says where the menu is too) */
+ 				g_intro = true; settings_set_int("menu_hint_shown", 1); settings_save(); g_paused = true; apply_pause();
+-			} else if (!settings_has("menu_hint_shown")) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
++			} else if (!settings_has("menu_hint_shown") && !window_thor()) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", window_thor() ? "Press [Select] + [Start]" : "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
+ 		}
+ 		const ImVec2 m = io.MousePos;
+ 		const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
+@@ -1227,7 +1269,7 @@ static void build_closed(void) {
+ 		if (g_layout_ask && !g_layout_card && !g_intro && !g_open) { g_layout_card = true; g_open = true; apply_pause(); }   /* (the game waits for it: before the prep card) */
+ 		else if (ps == 1 && !g_intro && !g_open && !g_layout_card) { g_prep_card = true; g_open = true; apply_pause(); }
+ 		else if (ps == 2 && total > 0) build_prep_corner(w, hgt, done, total);
+-		else if (ps == 3) overlay_toast_titled("Shaders ready", "Built for this computer: no more pauses to build them.", 4.0);
++		else if (ps == 3) overlay_toast_titled("Shaders ready", window_thor() ? "Built for your Thor: no more pauses to build them." : "Built for this computer: no more pauses to build them.", 4.0);
+ 	}
+ 	if (g_bar_vis > 0) build_bar(w);
+ 	if (g_tab_a > 0) build_tab(w, t);
+@@ -1538,9 +1580,10 @@ static void build_prep(void) {
+ 	else ps = gfx_gpu_shader_prep(&done, &total, &eta);
+ 	if (ps != 1) {   /* the builds are done (or the card was never meant): back to the game */
+ 		g_prep_card = false; g_open = false; g_paused = false; apply_pause();
+-		if (ps == 3) overlay_toast_titled("Shaders ready", "Built for this computer: no more pauses to build them.", 4.0);
++		if (ps == 3) overlay_toast_titled("Shaders ready", window_thor() ? "Built for your Thor: no more pauses to build them." : "Built for this computer: no more pauses to build them.", 4.0);
+ 		return;
+ 	}
++	if (eta == -2) { craft_step(true, total ? (float)done / (float)total : 0); return; }   /* (a place's builds: gfx_gpu_hold_tick -- nothing to press, it goes by itself) */
+ 	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
+ 	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.78f));   /* (the paused game, dimmed behind it) */
+ 	const float cw = fminf(vp->Size.x - 2 * em, 30 * em);
+@@ -1550,7 +1593,7 @@ static void build_prep(void) {
+ 	ImGui::Begin("##prepcard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+ 	ui::heading("Preparing shaders", em * 1.35f);
+ 	const char *game = std::getenv("RECOMP_GAME_NAME"); char body[256];
+-	snprintf(body, sizeof body, "Building %s's shaders for this computer, so it plays without pauses. This happens once: later starts are quick.", game && *game ? game : "the game");
++	snprintf(body, sizeof body, "Building %s's shaders, so it plays without pauses. This happens once: later starts are quick.", game && *game ? game : "the game");
+ 	ImGui::TextWrapped("%s", body);
+ 	ImGui::Dummy(ImVec2(0, em * 0.3f));
+ 	char a[16], b[16], over[48]; fmt_count(a, sizeof a, done); fmt_count(b, sizeof b, total); snprintf(over, sizeof over, "%s of %s", a, b);
+diff --git a/runtime/ui/ui_theme.h b/runtime/ui/ui_theme.h
+index 064594b..defbdef 100644
+--- a/runtime/ui/ui_theme.h
++++ b/runtime/ui/ui_theme.h
+@@ -54,7 +54,7 @@ inline void apply(float font_size, float scale) {
+ inline ImFont *load_system_font(ImGuiIO &io) {
+ 	static const char *const faces[] = {"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", "C:\\Windows\\Fonts\\segoeui.ttf",
+ 		"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+-		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/cantarell/Cantarell-VF.otf", 0};
++		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/cantarell/Cantarell-VF.otf", "/system/fonts/Roboto-Regular.ttf", 0};
+ 	for (int i = 0; faces[i]; i++) { struct stat st; if (stat(faces[i], &st) == 0) if (ImFont *f = io.Fonts->AddFontFromFileTTF(faces[i])) return f; }
+ 	return io.Fonts->AddFontDefaultVector();
+ }
+diff --git a/runtime/ui/window.c b/runtime/ui/window.c
+index 24f7e93..14a30d0 100644
+--- a/runtime/ui/window.c
++++ b/runtime/ui/window.c
+@@ -94,6 +94,20 @@ enum { TP_FINGERS = 2, REAR_Y0 = 108, REAR_Y1 = 889 };
+ static volatile int tp_down[TP_FINGERS], tp_port[TP_FINGERS], tp_x[TP_FINGERS], tp_y[TP_FINGERS];
+ /* a touchscreen's own fingers (screen_finger): the front panel where each touches the picture, the rear with RB held as it lands */
+ enum { ST_FINGERS = 6 };
++/* The AYN Thor's layer (RECOMP_THOR=1, its Android build; runtime/platform/android/thor_bridge.c): the bottom screen's felt pad
++ * is the rear panel -- its fingers arrive here from the app's own thread (window_thor_rear_finger), 0-1 across the pad -- and,
++ * with "thor_l2_rear" (default 1), L2 held as a finger lands on the top screen makes it a rear touch, without the touch cursor
++ * (the sticks keep walking). L1 and R1 are the Vita's L and R there, as on the console ("shoulder_buttons" bumpers). */
++enum { EXT_FINGERS = 4 };
++static volatile int ext_down[EXT_FINGERS], ext_x[EXT_FINGERS], ext_y[EXT_FINGERS];
++static volatile int l2_rear;
++int window_thor(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_THOR"); v = e && *e == '1'; } return v; }
++void window_thor_rear_finger(int id, float nx, float ny, int down) {
++	if (id < 0 || id >= EXT_FINGERS) return;
++	if (nx < 0) nx = 0; if (nx > 1) nx = 1; if (ny < 0) ny = 0; if (ny > 1) ny = 1;
++	ext_x[id] = (int)(nx * 1919.f + .5f); ext_y[id] = 108 + (int)(ny * (889 - 108) + .5f);
++	__atomic_store_n(&ext_down[id], down ? 1 : 0, __ATOMIC_RELEASE);
++}
+ static volatile int st_down[ST_FINGERS], st_port[ST_FINGERS], st_x[ST_FINGERS], st_y[ST_FINGERS]; static SDL_FingerID st_id[ST_FINGERS];
+ /* A contact the game must see. It reads the panels once a frame, and a trackpad's tap-to-click (or a quick tap of a touchpad)
+  * goes down and up within a few milliseconds: between two reads, it touched nothing (LittleBigPlanet at 25-30 fps took
+@@ -199,7 +213,7 @@ static void kb_reload(void) {   /* the bindings from settings (at start, and whe
+ 		SDL_Keycode k = SDL_GetKeyFromName(name);
+ 		kb_binds[i].kc = k != SDLK_UNKNOWN ? k : SDL_GetKeyFromName(kb_binds[i].def);
+ 	}
+-	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", "triggers", sb, sizeof sb), "bumpers");
++	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", window_thor() ? "bumpers" : "triggers", sb, sizeof sb), "bumpers");
+ 	char pb[32]; pb_resolve(&pbind, pb_get, pb, shoulders_swapped); pb_loaded = 1;
+ }
+ int window_kb_count(void) { return KB_N; }
+@@ -402,12 +416,13 @@ void window_controls_row(int i, const char **action, const char **key, const cha
+ 	*action = ctrl_rows[i][0]; *key = ctrl_rows[i][1]; *pad = ctrl_rows[i][2];
+ 	if (!pb_loaded) kb_reload();
+ 	#define LAB(a) (pad_labeller ? pad_labeller(pbind.in[a]) : pb_input_name(pbind.in[a]))
+-	if (i == 1 || i == 2) {
++	if (window_thor() && (i == 1 || i == 2)) *pad = i == 1 ? "Touch the top screen" : "Touch the lower screen, or hold L2 and touch the top one";
++	else if (i == 1 || i == 2) {
+ 		const int rear = i == 2;
+ 		snprintf(buf[i], sizeof buf[i], "Touchpad; or hold %s: a stick + %s / %s / %s (both sticks: two fingers)%s", LAB(rear ? PBA_R2 : PBA_L2), LAB(PBA_CROSS), LAB(PBA_L), LAB(PBA_R),
+ 		         rear ? "" : "; a two-finger turn: both sticks out, rolled");
+ 		*pad = buf[i];
+-	} else if (i == 3) { snprintf(buf[i], sizeof buf[i], "Gyro (DS4/DualSense); %s recentres", LAB(PBA_R3)); *pad = buf[i]; }
++	} else if (i == 3) { snprintf(buf[i], sizeof buf[i], window_thor() ? "The Thor's own gyro; %s recentres" : "Gyro (DS4/DualSense); %s recentres", LAB(PBA_R3)); *pad = buf[i]; }
+ 	else if (i == 4) { snprintf(buf[i], sizeof buf[i], "%s / %s / %s / %s", LAB(PBA_L2), LAB(PBA_R2), LAB(PBA_L3), LAB(PBA_R3)); *pad = buf[i]; }
+ 	#undef LAB
+ }
+@@ -460,6 +475,7 @@ int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max) {
+ 	if (port == 0 && twist_down) { ADD(5, twist_x[0], twist_y[0]); ADD(6, twist_x[1], twist_y[1]); }   /* (a twist's two fingers: keys 5, 6) */
+ 	for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i] && tp_port[i] == port) { ADD(10 + i, tp_x[i], tp_y[i]); if (hold_due(&hold_tp[i])) tp_down[i] = 0; }
+ 	for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i] == port) { ADD(20 + i, st_x[i], st_y[i]); if (hold_due(&hold_st[i])) st_down[i] = 0; }   /* (a touchscreen's fingers: keys 20+) */
++	if (port == 1) for (int i = 0; i < EXT_FINGERS; i++) if (__atomic_load_n(&ext_down[i], __ATOMIC_ACQUIRE)) ADD(30 + i, ext_x[i], ext_y[i]);   /* (the Thor's felt pad: keys 30+) */
+ 	#undef ADD
+ 	if (n && port >= 0 && port < 2) last_touch_key[port] = keys[0];
+ 	return n;
+@@ -511,7 +527,7 @@ static void screen_finger(const SDL_Event *e) {
+ 	int tx, ty;
+ 	if (k < 0) {   /* a new finger (a motion of one that landed on the bars is ignored) */
+ 		if (e->type != SDL_EVENT_FINGER_DOWN || free_k < 0 || !mouse_to_touch(mx, my, 0, &tx, &ty)) return;
+-		k = free_k; st_id[k] = e->tfinger.fingerID; st_port[k] = rb_held; hold_down(&hold_st[k]);
++		k = free_k; st_id[k] = e->tfinger.fingerID; st_port[k] = rb_held || l2_rear; hold_down(&hold_st[k]);
+ 	} else if (!mouse_to_touch(mx, my, 1, &tx, &ty)) return;
+ 	st_x[k] = tx; st_y[k] = st_port[k] ? clampi(ty, REAR_Y0, REAR_Y1) : ty;
+ 	st_down[k] = 1;
+@@ -984,6 +1000,7 @@ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
+ }
+ static void pad_second(SDL_Gamepad *pad, int k, int dn) {
+ 	if (display_pstv_active()) { const uint32_t bit = k ? PAD_R2 : PAD_L2; if (dn) buttons |= bit; else buttons &= ~bit; return; }
++	if (!k && window_thor() && settings_int("thor_l2_rear", 1)) { l2_rear = dn; return; }   /* (the Thor: see window_thor_rear_finger) */
+ 	if (k) rb_held = dn; else lb_held = dn;
+ 	int m = rb_held ? 2 : lb_held ? 1 : 0;
+ 	if (m != cur_mode) { cur_cross = cur_trig[0] = cur_trig[1] = 0; cur2_on = 0; cur_used_l = cur_used_r = 0; }   /* a cursor touch (and the split) ends with its mode */
+@@ -1106,7 +1123,8 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 	/* the overlay's own settings (its Display page), read once here the same way render_scale_init
+ 	 * (gfx_gpu.c) reads "render_scale": the environment doesn't override these two, there being no
+ 	 * scripted test that cares what the window looks like */
+-	{ char b[16]; settings_str("aspect", "fit", b, sizeof b);
++	{ char b[16]; const char *am = getenv("RECOMP_ASPECT_MODE");   /* a port's own default (an Android 4:3 screen); the overlay still changes it */
++	  if (am && *am) snprintf(b, sizeof b, "%s", am); else settings_str("aspect", window_thor() ? "stretch" : "fit", b, sizeof b);   /* (the Thor: every pixel of its 16:9 screen; the Vita's picture is 7 px short of each side) */
+ 	  aspect_mode = !strcmp(b, "stretch") ? ASPECT_STRETCH : !strcmp(b, "fill") ? ASPECT_FILL : ASPECT_FIT; }   /* window_set_aspect also saves: read it in directly instead, nothing changed yet */
+ 	if (settings_int("fullscreen", 0)) SDL_SetWindowFullscreen(win, true);
+ 	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
+@@ -1293,7 +1311,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			if (on && pstv) { kbm_used(); on = 0; }
+ 			static int said;
+ 			if (on != kbm_on) { extern uint64_t display_frames(void); fprintf(stderr, "    input: %s (%s%s, frame %llu)\n", on ? "keyboard and mouse" : "the controller", strcmp(mode, "auto") ? "Play with: " : "", strcmp(mode, "auto") ? mode : kbm_why[0] ? kbm_why : "start", (unsigned long long)display_frames()); }
+-			if (on && !kbm_on && !said) { said = 1; overlay_toast_titled("Keyboard & mouse", "The mouse looks and aims -- hold [Alt] for the cursor\nControls: [F10]", 6.0); }
++			if (on && !kbm_on && !said && !window_thor()) { said = 1; overlay_toast_titled("Keyboard & mouse", "The mouse looks and aims -- hold [Alt] for the cursor\nControls: [F10]", 6.0); }
+ 			kbm_on = on;
+ 			int want = (on || (window_raw_look() && !pstv)) && settings_int("mouse_look", 1) && !overlay_is_open() && !overlay_dialog_active() && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
+ 			/* SDL's own state, not just ours: the system can drop the capture behind our back (a focus change as
+@@ -1424,10 +1442,11 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			} else twist_pad = 0;
+ 			twist_down = twist_pad || twist_drag;
+ 			static int was, shown;   /* the prompt, the first few valves of a session */
+-			if (w && !was && shown < 3) { shown++; overlay_toast_titled("Two-finger turn", kbm_on ? "Hold the left button and drag down / up" : "Push both sticks out and roll them", 4.0); }
++			if (w && !was && shown < 3) { shown++; overlay_toast_titled("Two-finger turn", kbm_on && !window_thor() ? "Hold the left button and drag down / up" : "Push both sticks out and roll them", 4.0); }
+ 			if (!w && was) fprintf(stderr, "    touch twist: the game stopped asking for it\n");
+ 			was = w;
+ 		}
++		{ extern void gfx_gpu_hold_tick(void); gfx_gpu_hold_tick(); }
+ 		{	/* "Compiling shaders": the game waiting on shader or pipeline builds -- one wait past 300 ms, or over 150 ms of the
+ 			 * last half second in waits (a level's first load: hundreds of ~50 ms ones) -- or a big batch building in the
+ 			 * background for over a second: a badge instead of an unexplained freeze or pop-in */
+@@ -1640,6 +1659,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			int rear_in_play = cur_mode == 2 || rb_held || mouse_rear_down;
+ 			for (int i = 0; i < TP_FINGERS; i++) rear_in_play |= tp_down[i] && tp_port[i];
+ 			for (int i = 0; i < ST_FINGERS; i++) rear_in_play |= st_down[i] && st_port[i];
++			for (int i = 0; i < EXT_FINGERS; i++) rear_in_play |= ext_down[i];
+ 			if (rear_in_play) { float x0, y0, x1, y1; touch_to_point(0, REAR_Y0, &x0, &y0); touch_to_point(1920, REAR_Y1 + 1, &x1, &y1); rear[0] = x0; rear[1] = y0; rear[2] = x1 - x0; rear[3] = y1 - y0; }
+ 			overlay_marks(cmd, swap, ww, wh, dt, mk, nm, rear);
+ 		}

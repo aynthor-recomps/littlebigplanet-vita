@@ -1,0 +1,211 @@
+package org.projectnativ.thor;
+
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.StatFs;
+import android.provider.DocumentsContract;
+import android.util.Log;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/* The app's first screen. The game's files are the player's own (decrypted on their computer: android/export-game.py) and
+ * are not in the APK; this checks they are where the game reads them (files/fs/app0) against the APK's own list
+ * (assets/game_files.txt, every file and its size, the update included) and, if not, has the player pick the folder they
+ * copied to the handheld, checks it the same way and copies it in. The game starts only from a complete copy. */
+public class ImportActivity extends Activity {
+    private static final String TAG = "Thor";
+    private static final int PICK = 1;
+    private final List<String> paths = new ArrayList<>();
+    private final List<Long> sizes = new ArrayList<>();
+    private long total;
+    private Screen screen;
+
+    /* what the screen shows */
+    private volatile int state;   /* 0 ask, 1 copying, 2 problem, 3 done */
+    private volatile String line1 = "", line2 = "";
+    private volatile float progress;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (!readList()) { play(); return; }   /* (a build without a list: the old way, the game looks for itself) */
+        if (complete(new File(getFilesDir(), "fs/app0")) == null || complete(external()) == null) { play(); return; }
+        screen = new Screen(this);
+        setContentView(screen);
+        ask(null);
+    }
+
+    private File external() { File e = getExternalFilesDir(null); return new File(e != null ? e : getFilesDir(), "fs/app0"); }
+
+    private void play() {
+        Intent i = new Intent(); i.setClassName(getPackageName(), getPackageName() + ".NativActivity");
+        startActivity(i); finish();
+    }
+
+    private boolean readList() {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("game_files.txt"), "UTF-8"))) {
+            for (String l; (l = r.readLine()) != null; ) {
+                int sp = l.indexOf(' '); if (sp <= 0) continue;
+                long s = Long.parseLong(l.substring(0, sp)); paths.add(l.substring(sp + 1)); sizes.add(s); total += s;
+            }
+            return !paths.isEmpty();
+        } catch (Exception e) { return false; }
+    }
+
+    /* null when every listed file is in dir at its size; else what is wrong, in the player's words */
+    private String complete(File dir) {
+        int missing = 0; String first = null;
+        for (int i = 0; i < paths.size(); i++) {
+            File f = new File(dir, paths.get(i));
+            if (!f.isFile() || f.length() != sizes.get(i)) { missing++; if (first == null) first = paths.get(i); }
+        }
+        return missing == 0 ? null : explain(missing, first);
+    }
+    private String explain(int missing, String first) {
+        if (first != null && first.startsWith("patch0")) return "The game's update (1.22) isn't in this folder.";
+        if (missing == paths.size()) return "This folder doesn't hold the game.";
+        return missing + " of the game's files are missing or cut short (" + first + ").";
+    }
+
+    private void ask(String problem) {
+        state = problem == null ? 0 : 2;
+        line1 = problem == null ? "Choose the folder you copied the game to." : problem;
+        line2 = problem == null ? "It's the folder with data.farc and patch0.farc in it." : "Choose the folder again.";
+        if (screen != null) screen.postInvalidate();
+    }
+
+    void pick() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(i, PICK); } catch (Exception e) { ask("This handheld has no folder picker."); }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK || res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri tree = data.getData();
+        state = 1; line1 = "Looking at the folder"; line2 = ""; progress = 0; screen.postInvalidate();
+        new Thread(() -> importFrom(tree), "import").start();
+    }
+
+    /* ---- the copy */
+    private static final class Doc { final Uri uri; final long size; Doc(Uri u, long s) { uri = u; size = s; } }
+
+    private void list(ContentResolver cr, Uri tree, String docId, String prefix, Map<String, Doc> out, int depth) {
+        if (depth > 8) return;
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        try (Cursor c = cr.query(kids, new String[] {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) list(cr, tree, id, prefix + name + "/", out, depth + 1);
+                else out.put(prefix + name, new Doc(DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3)));
+            }
+        }
+    }
+
+    private void importFrom(Uri tree) {
+        ContentResolver cr = getContentResolver();
+        try {
+            Map<String, Doc> all = new HashMap<>();
+            list(cr, tree, DocumentsContract.getTreeDocumentId(tree), "", all, 0);
+            /* the game's own folder: the one picked, or the one inside it that holds data.farc */
+            String base = null;
+            for (String k : all.keySet()) if (k.equals("data.farc") || k.endsWith("/data.farc")) { String b = k.substring(0, k.length() - 9); if (base == null || b.length() < base.length()) base = b; }
+            if (base == null) { ask("This folder doesn't hold the game."); return; }
+            int missing = 0; String first = null;
+            for (int i = 0; i < paths.size(); i++) { Doc d = all.get(base + paths.get(i)); if (d == null || d.size != sizes.get(i)) { missing++; if (first == null) first = paths.get(i); } }
+            if (missing > 0) { ask(explain(missing, first)); return; }
+            File fs = new File(getFilesDir(), "fs"), part = new File(fs, "app0.part"), done = new File(fs, "app0");
+            delete(part);
+            long free = new StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes() + size(done);
+            if (free < total + (64L << 20)) { ask(String.format("The handheld needs %.1f GB free for the game, and has %.1f GB.", total / 1e9, free / 1e9)); return; }
+            delete(done);
+            long copied = 0; byte[] buf = new byte[1 << 20];
+            for (int i = 0; i < paths.size(); i++) {
+                String p = paths.get(i); File out = new File(part, p); out.getParentFile().mkdirs();
+                line1 = "Copying the game"; line2 = p;
+                try (InputStream in = cr.openInputStream(all.get(base + p).uri); OutputStream o = new FileOutputStream(out)) {
+                    for (int n; (n = in.read(buf)) > 0; ) { o.write(buf, 0, n); copied += n; progress = (float) copied / total; screen.postInvalidate(); }
+                }
+            }
+            String bad = complete(part);
+            if (bad != null) { delete(part); ask(bad); return; }
+            if (!part.renameTo(done)) { ask("The copy couldn't be finished."); return; }
+            state = 3; line1 = "The game is ready."; line2 = String.format("You can delete the folder you picked to free %.1f GB.", total / 1e9);
+            screen.postInvalidate();
+        } catch (Exception e) {
+            Log.e(TAG, "import", e);
+            ask("The copy stopped: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+        }
+    }
+
+    private static long size(File f) { if (!f.exists()) return 0; if (f.isFile()) return f.length(); long s = 0; File[] k = f.listFiles(); if (k != null) for (File x : k) s += size(x); return s; }
+    private static void delete(File f) { File[] k = f.listFiles(); if (k != null) for (File x : k) delete(x); f.delete(); }
+
+    /* ---- the screen: a paper card on the board, as the bottom screen */
+    private static final class Screen extends View {
+        private final ImportActivity a; private final Craft k; private final RectF btn = new RectF();
+        Screen(ImportActivity a) { super(a); this.a = a; k = new Craft(a.getResources().getDisplayMetrics().density); }
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), dp = k.dp;
+            k.cardboard(c, w, h);
+            float cw = Math.min(w * .7f, 760 * dp), ch = h * .62f, cx = w / 2, cy = h * .42f;
+            RectF r = new RectF(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2);
+            k.felt(c, r, 22 * dp);
+            k.text.setColor(Craft.THREAD); k.text.setTextSize(30 * dp); k.text.setAlpha(255);
+            c.drawText(a.state == 3 ? "All set" : "Your game files", cx, r.top + 70 * dp, k.text);
+            k.text.setTextSize(18 * dp); c.drawText(a.line1, cx, r.top + 130 * dp, k.text);
+            k.text.setTextSize(14 * dp); k.text.setAlpha(210); c.drawText(ellipsize(a.line2, cw * .85f), cx, r.top + 162 * dp, k.text); k.text.setAlpha(255);
+            if (a.state == 1) {   /* a stitched bar filling with red felt */
+                RectF bar = new RectF(r.left + 50 * dp, r.bottom - 110 * dp, r.right - 50 * dp, r.bottom - 76 * dp);
+                k.fill.setStyle(Paint.Style.FILL); k.fill.setColor(Craft.FELT_DARK); c.drawRoundRect(bar, 17 * dp, 17 * dp, k.fill);
+                k.fill.setColor(Craft.RED); c.drawRoundRect(new RectF(bar.left, bar.top, bar.left + Math.max(bar.height(), bar.width() * a.progress), bar.bottom), 17 * dp, 17 * dp, k.fill);
+                k.stitch(c, bar, 17 * dp, Craft.THREAD);
+                k.text.setTextSize(16 * dp); c.drawText(Math.round(a.progress * 100) + "%", cx, bar.bottom + 30 * dp, k.text);
+                btn.setEmpty();
+            } else {
+                String label = a.state == 3 ? "Play" : a.state == 2 ? "Choose again" : "Choose folder";
+                btn.set(cx - 120 * dp, r.bottom + 30 * dp, cx + 120 * dp, r.bottom + 90 * dp);
+                k.tag(c, btn.centerX(), btn.centerY(), btn.width(), btn.height(), 1.5f, Craft.RED, 0xFFFFFFFF, label, null);
+            }
+        }
+        private String ellipsize(String s, float max) {
+            if (s == null) return ""; if (k.text.measureText(s) <= max) return s;
+            while (s.length() > 4 && k.text.measureText("…" + s) > max) s = s.substring(1);
+            return "…" + s;
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() == MotionEvent.ACTION_UP && !btn.isEmpty() && btn.contains(e.getX(), e.getY())) { if (a.state == 3) a.play(); else a.pick(); }
+            return true;
+        }
+    }
+
+    /* a controller works too: A (or Start) presses the button */
+    @Override public boolean onKeyUp(int code, android.view.KeyEvent ev) {
+        if (code == android.view.KeyEvent.KEYCODE_BUTTON_A || code == android.view.KeyEvent.KEYCODE_BUTTON_START || code == android.view.KeyEvent.KEYCODE_ENTER) {
+            if (state == 3) play(); else if (state != 1) pick();
+            return true;
+        }
+        return super.onKeyUp(code, ev);
+    }
+}

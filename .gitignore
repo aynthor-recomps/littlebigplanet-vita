@@ -1,0 +1,20 @@
+work/
+kit
+dist/
+build/
+__pycache__/
+.venv/
+.DS_Store
+# The game, its keys and what is made from it: never commit
+*.pkg
+*.PUP
+*.pup
+*.rif
+work.bin
+*.apk
+*.elf
+*.img
+*.suprx
+*.self
+*.pack
+*.keystore
