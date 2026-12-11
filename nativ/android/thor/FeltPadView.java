@@ -25,7 +25,9 @@ public class FeltPadView extends View {
     private final float[] rx = new float[8], ry = new float[8]; private final long[] rt = new long[8]; private int rn;
     private boolean drawer, welcome, btnPressed;
     private int drawerPress = -1;
-    private final RectF[] tags = new RectF[9];   /* the settings, a row each */
+    private final RectF[] tags = new RectF[5];   /* the settings, a row each */
+    private final RectF[] tabs = {new RectF(), new RectF()};   /* ... on two pages, a tab each */
+    private int tab;
     private final RectF[] langs = new RectF[Lang.KEYS.length];   /* the languages page */
     private final RectF restart = new RectF();
     private boolean page;   /* the languages, over the settings */
@@ -53,8 +55,9 @@ public class FeltPadView extends View {
         Canvas c = new Canvas(board);
         k.cardboard(c, w, h);
         k.felt(c, pad, 26 * k.dp);
-        float top = m + 34 * k.dp, gap = 10 * k.dp, bottom = btnY - btnR - 12 * k.dp, rh = (bottom - top - gap * 4) / 5, half = (w - 2 * m - gap) / 2;
-        for (int i = 0; i < tags.length; i++) { float x = m + (i % 2) * (half + gap), y = top + (i / 2) * (rh + gap); tags[i].set(x, y, i == 8 ? w - m : x + half, y + rh); }
+        float top = m + 34 * k.dp, gap = 10 * k.dp, bottom = btnY - btnR - 12 * k.dp, half = (w - 2 * m - gap) / 2, th = 46 * k.dp, rows = m + th + gap + 2 * k.dp, rh = (bottom - rows - gap * 4) / 5;
+        for (int i = 0; i < 2; i++) { float x = m + i * (half + gap); tabs[i].set(x, m, x + half, m + th); }
+        for (int i = 0; i < tags.length; i++) { float y = rows + i * (rh + gap); tags[i].set(m, y, w - m, y + rh); }
         float lh = (bottom - top - gap * 4) / 5, third = (w - 2 * m - gap * 2) / 3;
         for (int i = 0; i < langs.length; i++) { float x = m + (i % 3) * (third + gap), y = top + (i / 3) * (lh + gap); langs[i].set(x, y, x + third, y + lh); }
         restart.set(m + 6 * k.dp, btnY - 24 * k.dp, m + 206 * k.dp, btnY + 24 * k.dp);
@@ -79,31 +82,42 @@ public class FeltPadView extends View {
     private void drawDrawer(Canvas c) {
         c.drawColor(0xFF4A3724);
         k.text.setColor(Craft.PAPER); k.text.setTextSize(22 * k.dp); k.text.setTextAlign(android.graphics.Paint.Align.LEFT);
-        c.drawText(tr(page ? Lang.LANGUAGE : Lang.SETTINGS), tags[0].left + 4 * k.dp, tags[0].top - 12 * k.dp, k.text);
-        if (page || lang != started) {   /* (the game asks for its language once, as it starts) */
-            float title = k.text.measureText(tr(page ? Lang.LANGUAGE : Lang.SETTINGS));
-            k.text.setTextAlign(android.graphics.Paint.Align.RIGHT); k.fit(tr(Lang.LOSS), 13 * k.dp, tags[1].right - tags[0].left - title - 30 * k.dp);
-            c.drawText(tr(Lang.LOSS), tags[1].right - 4 * k.dp, tags[0].top - 12 * k.dp, k.text);
-        }
+        if (page) {
+            c.drawText(tr(Lang.LANGUAGE), tags[0].left + 4 * k.dp, langs[0].top - 14 * k.dp, k.text);
+            float title = k.text.measureText(tr(Lang.LANGUAGE));   /* (the game asks for its language once, as it starts) */
+            k.text.setTextAlign(android.graphics.Paint.Align.RIGHT); k.fit(tr(Lang.LOSS), 13 * k.dp, tags[0].width() - title - 30 * k.dp);
+            c.drawText(tr(Lang.LOSS), tags[0].right - 4 * k.dp, langs[0].top - 14 * k.dp, k.text);
+        } else for (int i = 0; i < 2; i++) drawTab(c, i);
         k.text.setTextAlign(android.graphics.Paint.Align.CENTER);
         if (page) for (int i = 0; i < langs.length; i++) k.pick(c, langs[i], drawerPress == i, lang == i, Lang.NAMES[i]);
-        else {
+        else if (tab == 0) {
+            row(c, 0, tr(Lang.LANGUAGE), tr(lang != started ? Lang.LOSS : Lang.LANGUAGE_NOTE), Lang.NAMES[lang], -1);
+            row(c, 1, tr(Lang.VOLUME), tr(Lang.VOLUME_NOTE), Math.round(ThorBridge.getFloat("volume", 1f) * 100) + "%", -1);
+            row(c, 2, tr(Lang.MOTION), tr(Lang.MOTION_NOTE), null, ThorBridge.getInt("gyro", 1));
+            row(c, 3, tr(Lang.L2), tr(Lang.L2_NOTE), null, ThorBridge.getInt("thor_l2_rear", 1));
+            row(c, 4, tr(Lang.BUZZ), tr(Lang.BUZZ_NOTE), null, ThorBridge.getInt("thor_buzz", 1));
+        } else {
             row(c, 0, tr(Lang.SKIP), tr(Lang.SKIP_NOTE), null, ThorBridge.getInt("thor_skip", 0));
-            row(c, 1, tr(Lang.LANGUAGE), tr(Lang.LANGUAGE_NOTE), Lang.NAMES[lang], -1);
-            row(c, 2, tr(Lang.FPS), tr(Lang.FPS_NOTE), null, ThorBridge.fps() ? 1 : 0);
-            row(c, 3, tr(Lang.RES), tr(Lang.RES_NOTE), ThorBridge.renderScale() + "x", -1);
-            row(c, 4, tr(Lang.L2), tr(Lang.L2_NOTE), null, ThorBridge.getInt("thor_l2_rear", 1));
-            row(c, 5, tr(Lang.SHARP), tr(Lang.SHARP_NOTE), sharpName(), -1);
-            row(c, 6, tr(Lang.BUZZ), tr(Lang.BUZZ_NOTE), null, ThorBridge.getInt("thor_buzz", 1));
-            row(c, 7, tr(Lang.VOLUME), tr(Lang.VOLUME_NOTE), Math.round(ThorBridge.getFloat("volume", 1f) * 100) + "%", -1);
-            row(c, 8, tr(Lang.MOTION), tr(Lang.MOTION_NOTE), null, ThorBridge.getInt("gyro", 1));
+            row(c, 1, tr(Lang.RES), tr(Lang.RES_NOTE), ThorBridge.renderScale() + "x", -1);
+            row(c, 2, tr(Lang.SHARP), tr(Lang.SHARP_NOTE), sharpName(), -1);
+            row(c, 3, tr(Lang.SMOOTH), tr(Lang.SMOOTH_NOTE), null, ThorBridge.getInt("frame_gen", 0));
+            row(c, 4, tr(Lang.FPS), tr(Lang.FPS_NOTE), null, ThorBridge.fps() ? 1 : 0);
         }
         if (lang != started) k.tag(c, restart.centerX(), restart.centerY(), restart.width(), restart.height(), drawerPress == RESTART ? 0 : -2, Craft.RED, 0xFFFFFFFF, tr(Lang.RESTART), null);
         k.button(c, btnX, btnY, btnR, btnPressed, true);
         k.text.setColor(Craft.PAPER); k.text.setTextAlign(android.graphics.Paint.Align.RIGHT); k.fit(tr(page ? Lang.BACK : Lang.TO_GAME), 17 * k.dp, btnX - btnR - 28 * k.dp - restart.right);
         c.drawText(tr(page ? Lang.BACK : Lang.TO_GAME), btnX - btnR - 14 * k.dp, btnY + 6 * k.dp, k.text); k.text.setTextAlign(android.graphics.Paint.Align.CENTER);
     }
-    private static final int RESTART = 100;
+    /* a tab: paper like the rows when it's the one open, behind them otherwise */
+    private void drawTab(Canvas c, int i) {
+        boolean on = tab == i; RectF r = tabs[i]; float d = drawerPress == TAB + i && !on ? 2 * k.dp : 0;
+        RectF b = new RectF(r.left, r.top + d, r.right, r.bottom + d);
+        k.fill.setStyle(android.graphics.Paint.Style.FILL); k.fill.setColor(on ? Craft.FELT : 0xFF614A34); c.drawRoundRect(b, 12 * k.dp, 12 * k.dp, k.fill);
+        if (on) k.stitch(c, new RectF(b.left + 5 * k.dp, b.top + 5 * k.dp, b.right - 5 * k.dp, b.bottom - 5 * k.dp), 8 * k.dp, Craft.THREAD);
+        k.text.setTextAlign(android.graphics.Paint.Align.CENTER); k.text.setColor(on ? 0xFFFFFFFF : Craft.PAPER); k.fit(tr(i == 0 ? Lang.TAB_BASIC : Lang.TAB_MORE), 18 * k.dp, r.width() - 28 * k.dp);
+        c.drawText(tr(i == 0 ? Lang.TAB_BASIC : Lang.TAB_MORE), b.centerX(), b.centerY() + 6 * k.dp, k.text);
+    }
+    private static final int RESTART = 100, TAB = 200;
     private String tr(int what) { return Lang.tr(lang, what); }
     private void row(Canvas c, int i, String title, String note, String value, int on) { k.row(c, tags[i], drawerPress == i, title, note, value, on < 0 ? -1 : on != 0 ? 1 : 0); }
 
@@ -173,9 +187,11 @@ public class FeltPadView extends View {
         RectF[] rows = page ? langs : tags;
         int hit = -1; for (int i = 0; i < rows.length; i++) if (rows[i].contains(x, y)) hit = i;
         if (lang != started && restart.contains(x, y)) hit = RESTART;
+        if (!page) for (int i = 0; i < 2; i++) if (tabs[i].contains(x, y)) hit = TAB + i;
         if (a == MotionEvent.ACTION_DOWN) drawerPress = hit;
         else if (a == MotionEvent.ACTION_UP) {
             if (hit == RESTART && drawerPress == RESTART) restart();
+            else if (hit >= TAB && hit == drawerPress) tab = hit - TAB;
             else if (hit >= 0 && hit == drawerPress && page) { lang = hit; ThorBridge.setString("game_language", Lang.KEYS[hit]); }
             else if (hit >= 0 && hit == drawerPress) choose(hit);
             else if (hit < 0 && y > btnY - btnR * 1.3f && x > btnX - 230 * k.dp) { if (page) page = false; else openDrawer(false); }
@@ -186,18 +202,20 @@ public class FeltPadView extends View {
     }
 
     private void choose(int i) {
-        switch (i) {
-            case 0: ThorBridge.setInt("thor_skip", ThorBridge.getInt("thor_skip", 0) != 0 ? 0 : 1); break;
-            case 1: page = true; break;
-            case 2: ThorBridge.setFps(!ThorBridge.fps()); break;
-            case 4: ThorBridge.setInt("thor_l2_rear", ThorBridge.getInt("thor_l2_rear", 1) != 0 ? 0 : 1); break;
-            case 6: ThorBridge.setInt("thor_buzz", ThorBridge.getInt("thor_buzz", 1) != 0 ? 0 : 1); buzz(); break;
-            case 8: ThorBridge.setInt("gyro", ThorBridge.getInt("gyro", 1) != 0 ? 0 : 1); break;
-            case 3: { int n = ThorBridge.renderScale() % maxScale() + 1; ThorBridge.setRenderScale(n); break; }
-            case 5: { float s = ThorBridge.getFloat("sharpen", 0.35f); ThorBridge.setFloat("sharpen", s <= 0.01f ? 0.35f : s < 0.5f ? 0.7f : 0f); break; }
-            case 7: { float v = ThorBridge.getFloat("volume", 1f); v = v > 0.99f ? 0.25f : Math.min(1f, Math.round(v * 4 + 1) / 4f); ThorBridge.setFloat("volume", v); break; }
+        switch (tab * 10 + i) {
+            case 0: page = true; break;
+            case 1: { float v = ThorBridge.getFloat("volume", 1f); v = v > 0.99f ? 0.25f : Math.min(1f, Math.round(v * 4 + 1) / 4f); ThorBridge.setFloat("volume", v); break; }
+            case 2: flip("gyro", 1); break;
+            case 3: flip("thor_l2_rear", 1); break;
+            case 4: flip("thor_buzz", 1); buzz(); break;
+            case 10: flip("thor_skip", 0); break;
+            case 11: { int n = ThorBridge.renderScale() % maxScale() + 1; ThorBridge.setRenderScale(n); break; }
+            case 12: { float s = ThorBridge.getFloat("sharpen", 0.35f); ThorBridge.setFloat("sharpen", s <= 0.01f ? 0.35f : s < 0.5f ? 0.7f : 0f); break; }
+            case 13: flip("frame_gen", 0); break;
+            case 14: ThorBridge.setFps(!ThorBridge.fps()); break;
         }
     }
+    private static void flip(String key, int def) { ThorBridge.setInt(key, ThorBridge.getInt(key, def) != 0 ? 0 : 1); }
 
     /* the Thor Lite (Snapdragon 865) is offered up to 2x, the others 3x: the picture past that isn't worth its frames on a
      * 1920x1080 screen */

@@ -162,7 +162,8 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 - ⏳ **Sem congelamentos longos**: os efeitos são preparados enquanto o jogo carrega e ficam guardados, então cada lugar faz isso uma vez. Se algo precisar esperar, aparece um cenário de papelão animado em vez de uma imagem parada.
 - ⏩ **Pular as falas** (Skip the talking): filmes e cenas terminam sozinhos.
 - 🌍 **13 idiomas, textos e vozes**, trocados nas configurações, que mudam junto: inglês, francês, alemão, italiano, espanhol, português, holandês, russo, polonês, sueco, dinamarquês, norueguês e finlandês.
-- ⚙️ **Configurações** na tela de baixo: resolução, nitidez, FPS, volume, vibração, sensor de movimento.
+- ⚙️ **Configurações** na tela de baixo, em duas abas: **Básico** (idioma, volume, sensor de movimento, toque traseiro L2, vibração) e **Avançado** (pular as falas, resolução, nitidez, 60 fps, mostrar FPS).
+- 🧪 **60 fps (experimental)**, desligado de fábrica: o jogo continua a 30, e o Thor cria um quadro no meio. Fica mais liso, mas os botões respondem um pouco depois e gasta mais bateria.
 - 🧵 **Direto para o jogo**: sem login e sem online.
 
 <img src="docs/images/loading.jpg" alt="A tela de carregamento: um cenário artesanal de papelão" width="60%">

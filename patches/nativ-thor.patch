@@ -505,13 +505,18 @@ index 07b1817..8216ed1 100644
  	if (!guest_lookup(game_entry & ~1u)) { fprintf(stderr, "%#x is not a recompiled function\n", game_entry); return 1; }
  	window_run(game, 0);   /* window.c: on its own thread with a window, or right here headless */
 diff --git a/runtime/core/metrics.c b/runtime/core/metrics.c
-index 40780a2..da0daf4 100644
+index 40780a2..77027e7 100644
 --- a/runtime/core/metrics.c
 +++ b/runtime/core/metrics.c
-@@ -408,7 +408,11 @@ static void maybe_tick(uint64_t now) {
+@@ -407,8 +407,16 @@ static void maybe_tick(uint64_t now) {
+ 
  	/* the overlay's own lines, in its font's upper-case + digits + ". : / - %" charset only */
  	int l = 0;   /* (frame generation on: the first line, the one the FPS level shows, is the game's fps and the frames shown, the timings a line of their own) */
++#if defined(__ANDROID__)
++	if (shown) snprintf(line_full[l++], sizeof line_full[0], "FPS %u / %.0f", shown, fps);   /* (the frames shown, and the game's own) */
++#else
  	if (shown) { snprintf(line_full[l++], sizeof line_full[0], "FPS %.1f FRAME GEN %u", fps, shown); snprintf(line_full[l++], sizeof line_full[0], "FRAME %.1f/%.1f/%.1f MS", avg_ms, max_ms, low1_ms); }
++#endif
 +#if defined(__ANDROID__)
 +	else snprintf(line_full[l++], sizeof line_full[0], "FPS %.0f", fps);   /* (a handheld's screen: the rest is in the log) */
 +#else
@@ -617,6 +622,35 @@ index 0b73988..d107470 100644
  	if (!motion_now(a, g, q)) {
  		ms_put_f(b, 12, -1.0f);   /* acceleration z */
  		ms_put_f(b, 52, 1.0f);    /* quaternion w */
+diff --git a/runtime/gfx/framegen/framegen.c b/runtime/gfx/framegen/framegen.c
+index ae3130a..06ccde4 100644
+--- a/runtime/gfx/framegen/framegen.c
++++ b/runtime/gfx/framegen/framegen.c
+@@ -60,6 +60,15 @@ int settings_int(const char *key, int def);
+ #define PRADIUS 4       /* the projection's, in blocks: a motion of up to 4 * 4 / t working pixels lands within it */
+ #define GPRADIUS 8      /* the game's motion's (exact, so worth reaching further): 8 * 4 / (1 - t) */
+ 
++/* (a phone's chip, with the game drawn on it too: RECOMP_FRAME_GEN_WORK picks) */
++static int work_max(void) {
++	static int m; if (!m) { const char *e = getenv("RECOMP_FRAME_GEN_WORK"); m = e && atoi(e) >= 240 ? atoi(e) : WORK_MAX;
++#ifdef __ANDROID__
++		if (!e) m = 640;
++#endif
++	}
++	return m;
++}
+ enum { P_REDUCE, P_SEARCH, P_PICK, P_WARP, P_STAT, P_FSEARCH, P_PROJECT, P_GVEC, P_GFIELD, NP };
+ typedef struct { const char *name; const uint32_t *code; size_t size; int nsamp, gx, gy; } Pass;
+ static const Pass passes[NP] = {   /* each writes one image and takes the one constant block */
+@@ -153,7 +162,7 @@ static void release_all(SDL_GPUDevice *dev) {
+ static int make_all(SDL_GPUDevice *dev, uint32_t w, uint32_t h, uint32_t levels) {
+ 	release_all(dev);
+ 	G.failed = 0; G.w = w; G.h = h; G.levels = levels; G.have = 0; G.flow = 0; G.hv[0] = G.hv[1] = 0;
+-	for (G.scale = 1; G.scale < 8 && w / (uint32_t)G.scale > WORK_MAX; G.scale *= 2) {}
++	for (G.scale = 1; G.scale < 8 && w / (uint32_t)G.scale > (uint32_t)work_max(); G.scale *= 2) {}
+ 	G.lw[0] = w / (uint32_t)G.scale; G.lh[0] = h / (uint32_t)G.scale; G.nl = 1;
+ 	while (G.nl < NL && G.lw[G.nl - 1] / 2 >= 32 && G.lh[G.nl - 1] / 2 >= 16) { G.lw[G.nl] = G.lw[G.nl - 1] / 2; G.lh[G.nl] = G.lh[G.nl - 1] / 2; G.nl++; }
+ 	const SDL_GPUTextureUsageFlags S = SDL_GPU_TEXTUREUSAGE_SAMPLER, W = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 diff --git a/runtime/gfx/gfx_dispatch.c b/runtime/gfx/gfx_dispatch.c
 index 8226b9c..17610b0 100644
 --- a/runtime/gfx/gfx_dispatch.c

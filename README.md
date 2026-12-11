@@ -162,7 +162,8 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 - ⏳ **No long freezes**: effects are prepared while the game loads, and kept, so each place does it once. If something must wait, an animated cardboard scene shows instead of a frozen picture.
 - ⏩ **Skip the talking**: films and cutscenes end by themselves.
 - 🌍 **13 languages, text and voices**, changed in the settings, which follow them too: English, French, German, Italian, Spanish, Portuguese, Dutch, Russian, Polish, Swedish, Danish, Norwegian and Finnish.
-- ⚙️ **Settings** on the bottom screen: resolution, sharpness, FPS, volume, buzz, motion sensor.
+- ⚙️ **Settings** on the bottom screen, in two tabs: **Basic** (language, volume, motion sensor, L2 rear touch, buzz) and **Advanced** (skip the talking, resolution, sharpness, 60 fps, show FPS).
+- 🧪 **60 fps (experimental)**, off by default: the game still runs at 30, and the Thor makes a frame in between. Smoother, but buttons respond a little later and it uses more battery.
 - 🧵 **Straight to playing**: no sign-in, no online.
 
 <img src="docs/images/loading.jpg" alt="The loading picture: a handmade cardboard scene" width="60%">
