@@ -55,7 +55,7 @@ Tested on the first levels so far. The first visit to a level can have short pau
 
 ## How to install
 
-**First, put your four files in one folder:**
+**First, put your four files in one folder.** Converting needs the internet, once; playing doesn't.
 
 | File | What it is |
 |:--|:--|
@@ -67,15 +67,15 @@ Tested on the first levels so far. The first visit to a level can have short pau
 ### Only on the Thor (Android)
 
 1. Copy that folder into the Thor's **Download** folder.
-2. Install **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** and open it.
-3. Tap **Choose folder** and pick yours. It converts the game, once: about 25 minutes on a Thor Pro. Keep it open, charging, with 10 GB free.
+2. Install **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** and open it. If Android asks, allow installing apps from that source.
+3. Tap **Choose folder** and pick yours (the folder itself: Android doesn't allow all of Download). It converts the game, once: about 25 minutes on a Thor Pro. Keep it open, charging, with 10 GB free. If it closes halfway, open it again and it goes on.
 4. Tap **Play**. The folder in Download can be deleted.
 
 ### With a Windows PC
 
 1. Download **[the Windows converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip)** and unzip all of it. Nothing to install.
 2. Open its **converter** folder, double-click **LittleBigPlanet Converter.bat** and choose the folder with your files. It takes 10 to 30 minutes, 7 GB free.
-3. Copy the `PCSF00021` folder it makes into the Thor's **Download** folder (USB cable).
+3. **LittleBigPlanet for the Thor** appears in your folder. Copy the `PCSF00021` inside it into the Thor's **Download** folder (USB cable).
 4. On the Thor, install **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)**, open it and pick the `PCSF00021` folder.
 
 ### With a Mac

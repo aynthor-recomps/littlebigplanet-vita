@@ -55,7 +55,7 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 
 ## Como instalar
 
-**Primeiro, ponha os seus quatro arquivos numa pasta só:**
+**Primeiro, ponha os seus quatro arquivos numa pasta só.** Converter precisa de internet, uma vez; jogar, não.
 
 | Arquivo | O que é |
 |:--|:--|
@@ -67,15 +67,15 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 ### Só com o Thor (Android)
 
 1. Copie essa pasta para dentro da pasta **Download** do Thor.
-2. Instale o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** e abra.
-3. Toque em **Escolher pasta** e escolha a sua. Ele converte o jogo, uma vez só: uns 25 minutos num Thor Pro. Deixe aberto, carregando, com 10 GB livres.
+2. Instale o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** e abra. Se o Android perguntar, permita instalar apps dessa fonte.
+3. Toque em **Escolher pasta** e escolha a sua (a pasta de dentro: o Android não deixa usar a Download inteira). Ele converte o jogo, uma vez só: uns 25 minutos num Thor Pro. Deixe aberto, carregando, com 10 GB livres. Se fechar no meio, abra de novo e ele continua.
 4. Toque em **Jogar**. A pasta no Download pode ser apagada.
 
 ### Com um PC com Windows
 
 1. Baixe **[o conversor para Windows](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip)** e descompacte tudo. Não precisa instalar nada.
 2. Abra a pasta **converter**, dê dois cliques em **LittleBigPlanet Converter.bat** e escolha a pasta com os seus arquivos. Leva de 10 a 30 minutos, 7 GB livres.
-3. Copie a pasta `PCSF00021` que ele faz para a pasta **Download** do Thor (cabo USB).
+3. Na sua pasta aparece **LittleBigPlanet for the Thor**. Copie a `PCSF00021`, que está dentro dela, para a pasta **Download** do Thor (cabo USB).
 4. No Thor, instale o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)**, abra e escolha a pasta `PCSF00021`.
 
 ### Com um Mac
