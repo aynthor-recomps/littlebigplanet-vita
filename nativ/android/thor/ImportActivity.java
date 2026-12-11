@@ -43,12 +43,16 @@ public class ImportActivity extends Activity {
     private volatile int state;   /* 0 ask, 1 copying, 2 problem, 3 done */
     private volatile String line1 = "", line2 = "";
     private volatile float progress;
+    private int lang;   /* the words' language, and the game's as it starts: English until another is chosen here */
+    private String tr(int what) { return Lang.tr(lang, what); }
+    private void nextLang() { lang = (lang + 1) % Lang.NAMES.length; Lang.choose(this, lang); ask(null); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (!readList()) { play(); return; }   /* (a build without a list: the old way, the game looks for itself) */
         if (complete(new File(getFilesDir(), "fs/app0")) == null || complete(external()) == null) { play(); return; }
+        lang = Lang.chosen(this);
         screen = new Screen(this);
         setContentView(screen);
         ask(null);
@@ -81,29 +85,29 @@ public class ImportActivity extends Activity {
         return missing == 0 ? null : explain(missing, first);
     }
     private String explain(int missing, String first) {
-        if (first != null && first.startsWith("patch0")) return "The game's update (1.22) isn't in this folder.";
-        if (missing == paths.size()) return "This folder doesn't hold the game.";
-        return missing + " of the game's files are missing or cut short (" + first + ").";
+        if (first != null && first.startsWith("patch0")) return tr(Lang.NO_UPDATE);
+        if (missing == paths.size()) return tr(Lang.NO_GAME);
+        return String.format(tr(Lang.MISSING), missing, first);
     }
 
     private void ask(String problem) {
         state = problem == null ? 0 : 2;
-        line1 = problem == null ? "Choose the folder you copied the game to." : problem;
-        line2 = problem == null ? "It's the folder with data.farc and patch0.farc in it." : "Choose the folder again.";
+        line1 = problem == null ? tr(Lang.CHOOSE) : problem;
+        line2 = problem == null ? tr(Lang.CHOOSE_NOTE) : tr(Lang.AGAIN_NOTE);
         if (screen != null) screen.postInvalidate();
     }
 
     void pick() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try { startActivityForResult(i, PICK); } catch (Exception e) { ask("This handheld has no folder picker."); }
+        try { startActivityForResult(i, PICK); } catch (Exception e) { ask(tr(Lang.NO_PICKER)); }
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req != PICK || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri tree = data.getData();
-        state = 1; line1 = "Looking at the folder"; line2 = ""; progress = 0; screen.postInvalidate();
+        state = 1; line1 = tr(Lang.LOOKING); line2 = ""; progress = 0; screen.postInvalidate();
         new Thread(() -> importFrom(tree), "import").start();
     }
 
@@ -131,31 +135,31 @@ public class ImportActivity extends Activity {
             /* the game's own folder: the one picked, or the one inside it that holds data.farc */
             String base = null;
             for (String k : all.keySet()) if (k.equals("data.farc") || k.endsWith("/data.farc")) { String b = k.substring(0, k.length() - 9); if (base == null || b.length() < base.length()) base = b; }
-            if (base == null) { ask("This folder doesn't hold the game."); return; }
+            if (base == null) { ask(tr(Lang.NO_GAME)); return; }
             int missing = 0; String first = null;
             for (int i = 0; i < paths.size(); i++) { Doc d = all.get(base + paths.get(i)); if (d == null || d.size != sizes.get(i)) { missing++; if (first == null) first = paths.get(i); } }
             if (missing > 0) { ask(explain(missing, first)); return; }
             File fs = new File(getFilesDir(), "fs"), part = new File(fs, "app0.part"), done = new File(fs, "app0");
             delete(part);
             long free = new StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes() + size(done);
-            if (free < total + (64L << 20)) { ask(String.format("The handheld needs %.1f GB free for the game, and has %.1f GB.", total / 1e9, free / 1e9)); return; }
+            if (free < total + (64L << 20)) { ask(String.format(tr(Lang.SPACE), total / 1e9, free / 1e9)); return; }
             delete(done);
             long copied = 0; byte[] buf = new byte[1 << 20];
             for (int i = 0; i < paths.size(); i++) {
                 String p = paths.get(i); File out = new File(part, p); out.getParentFile().mkdirs();
-                line1 = "Copying the game"; line2 = p;
+                line1 = tr(Lang.COPYING); line2 = p;
                 try (InputStream in = cr.openInputStream(all.get(base + p).uri); OutputStream o = new FileOutputStream(out)) {
                     for (int n; (n = in.read(buf)) > 0; ) { o.write(buf, 0, n); copied += n; progress = (float) copied / total; screen.postInvalidate(); }
                 }
             }
             String bad = complete(part);
             if (bad != null) { delete(part); ask(bad); return; }
-            if (!part.renameTo(done)) { ask("The copy couldn't be finished."); return; }
-            state = 3; line1 = "The game is ready."; line2 = String.format("You can delete the folder you picked to free %.1f GB.", total / 1e9);
+            if (!part.renameTo(done)) { ask(tr(Lang.NOT_DONE)); return; }
+            state = 3; line1 = tr(Lang.READY); line2 = String.format(tr(Lang.FREE_IT), total / 1e9);
             screen.postInvalidate();
         } catch (Exception e) {
             Log.e(TAG, "import", e);
-            ask("The copy stopped: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            ask(tr(Lang.STOPPED) + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
         }
     }
 
@@ -164,18 +168,23 @@ public class ImportActivity extends Activity {
 
     /* ---- the screen: a paper card on the board, as the bottom screen */
     private static final class Screen extends View {
-        private final ImportActivity a; private final Craft k; private final RectF btn = new RectF();
+        private final ImportActivity a; private final Craft k; private final RectF btn = new RectF(), world = new RectF();
         Screen(ImportActivity a) { super(a); this.a = a; k = new Craft(a.getResources().getDisplayMetrics().density); }
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), dp = k.dp;
-            k.cardboard(c, w, h);
+            k.cardboard(c, w, h); k.letters(a.lang);
             float cw = Math.min(w * .7f, 760 * dp), ch = h * .62f, cx = w / 2, cy = h * .42f;
             RectF r = new RectF(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2);
             k.felt(c, r, 22 * dp);
             k.text.setColor(Craft.THREAD); k.text.setTextSize(30 * dp); k.text.setAlpha(255);
-            c.drawText(a.state == 3 ? "All set" : "Your game files", cx, r.top + 70 * dp, k.text);
-            k.text.setTextSize(18 * dp); c.drawText(a.line1, cx, r.top + 130 * dp, k.text);
+            c.drawText(a.tr(a.state == 3 ? Lang.ALL_SET : Lang.FILES), cx, r.top + 70 * dp, k.text);
+            k.fit(a.line1, 18 * dp, cw * .9f); c.drawText(a.line1, cx, r.top + 130 * dp, k.text);
             k.text.setTextSize(14 * dp); k.text.setAlpha(210); c.drawText(ellipsize(a.line2, cw * .85f), cx, r.top + 162 * dp, k.text); k.text.setAlpha(255);
+            world.setEmpty();
+            if (a.state == 0 || a.state == 2) {   /* the language, a tap to the next */
+                world.set(w - 220 * dp, 16 * dp, w - 24 * dp, 62 * dp);
+                k.tag(c, world.centerX(), world.centerY(), world.width(), world.height(), 2, Craft.PAPER, Craft.INK, Lang.NAMES[a.lang], null);
+            }
             if (a.state == 1) {   /* a stitched bar filling with red felt */
                 RectF bar = new RectF(r.left + 50 * dp, r.bottom - 110 * dp, r.right - 50 * dp, r.bottom - 76 * dp);
                 k.fill.setStyle(Paint.Style.FILL); k.fill.setColor(Craft.FELT_DARK); c.drawRoundRect(bar, 17 * dp, 17 * dp, k.fill);
@@ -184,7 +193,7 @@ public class ImportActivity extends Activity {
                 k.text.setTextSize(16 * dp); c.drawText(Math.round(a.progress * 100) + "%", cx, bar.bottom + 30 * dp, k.text);
                 btn.setEmpty();
             } else {
-                String label = a.state == 3 ? "Play" : a.state == 2 ? "Choose again" : "Choose folder";
+                String label = a.tr(a.state == 3 ? Lang.PLAY : a.state == 2 ? Lang.CHOOSE_AGAIN : Lang.CHOOSE_FOLDER);
                 btn.set(cx - 120 * dp, r.bottom + 30 * dp, cx + 120 * dp, r.bottom + 90 * dp);
                 k.tag(c, btn.centerX(), btn.centerY(), btn.width(), btn.height(), 1.5f, Craft.RED, 0xFFFFFFFF, label, null);
             }
@@ -195,6 +204,7 @@ public class ImportActivity extends Activity {
             return "…" + s;
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() == MotionEvent.ACTION_UP && !world.isEmpty() && world.contains(e.getX(), e.getY())) { a.nextLang(); return true; }
             if (e.getAction() == MotionEvent.ACTION_UP && !btn.isEmpty() && btn.contains(e.getX(), e.getY())) { if (a.state == 3) a.play(); else a.pick(); }
             return true;
         }

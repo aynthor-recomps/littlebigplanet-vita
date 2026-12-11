@@ -94,7 +94,7 @@ It has no paid certificate: System Settings → Privacy & Security → **Open An
 | L1 / R1 | L / R |
 | Top screen | The Vita's touch screen |
 | Bottom screen, or **L2** + top screen | The rear touch pad |
-| The red cog, bottom screen | Settings (the game pauses) |
+| The red cog, bottom screen, or **Select + Start** | Settings (the game pauses) |
 
 ## Credits and license
 

@@ -110,6 +110,8 @@ final class Craft {
     }
 
     /* the text's size: that one, or what makes the words fit the room */
+    /* a language's letters: the hand has no Cyrillic nor all of Polish, and a word of both looks broken */
+    void letters(int lang) { text.setTypeface(Lang.KEYS[lang].equals("russian") || Lang.KEYS[lang].equals("polish") ? Typeface.DEFAULT_BOLD : hand); }
     void fit(String s, float size, float room) {
         text.setTextSize(size); float w = text.measureText(s); if (w > room && w > 0) text.setTextSize(size * Math.max(.5f, room / w));
     }

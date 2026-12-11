@@ -1058,29 +1058,31 @@ index f051b47..7417d1e 100644
  }
  
 diff --git a/runtime/ui/overlay.cpp b/runtime/ui/overlay.cpp
-index 276150e..f234960 100644
+index 276150e..5c05eb3 100644
 --- a/runtime/ui/overlay.cpp
 +++ b/runtime/ui/overlay.cpp
-@@ -51,6 +51,10 @@
+@@ -51,6 +51,11 @@
  #include "commondlg.h"
  #include "savedlg.h"
  #include "ui_theme.h"
 +#include "thor_lang.h"
++#include "thor_words.h"
 +#include "craft_load.h"
 +#include <sys/stat.h>
 +static ImFont *g_hand;
  #include "languages.h"
  #define STBI_NO_STDIO
  #include "third_party/stb/stb_image.h"   /* (its implementation: runtime/media/jpeg.c) */
-@@ -70,6 +74,7 @@ extern "C" {
+@@ -70,6 +75,8 @@ extern "C" {
  int net_online(void); const char *net_online_needs(void);
  /* display.c */
  void display_set_paused(int on);
 +extern "C" int window_thor(void);
++static const char *thor_of(const char *s) { return window_thor() ? thorlang::of(s) : s; }   /* (the system cards' words, in the game's language) */
  /* window.c */
  int window_get_aspect(void); void window_set_aspect(int mode);
  int window_get_fullscreen(void); void window_set_fullscreen(int on);
-@@ -84,7 +89,7 @@ int gfx_gpu_hud_supported(void);   /* the game names its HUD draws (RECOMP_HUD_D
+@@ -84,7 +91,7 @@ int gfx_gpu_hud_supported(void);   /* the game names its HUD draws (RECOMP_HUD_D
  int gfx_gpu_ssao_supported(void);   /* the game names its main 3D scene (RECOMP_SSAO): the ambient occlusion rows apply */
  int gfx_gpu_fsr_supported(void);   /* the game's pack verified FSR 3.1 (RECOMP_FSR_SUPPORTED): the anti-aliasing row offers it */
  int gfx_gpu_target_scale_supported(void);   /* the game names buffers it draws below the screen's resolution (RECOMP_TARGET_SCALE) */
@@ -1089,7 +1091,7 @@ index 276150e..f234960 100644
  int display_pstv_looked(void);   /* display.c: the game asked for a PS TV's pad (the controller layout row applies) */
  /* window.c: the swapchain's size in pixels (0 x 0 before the first frame); wider aspect support */
  void window_pixel_size(uint32_t *w, uint32_t *h);
-@@ -131,7 +136,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
+@@ -131,7 +138,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
  	ImGuiIO &io = ImGui::GetIO();
  	io.IniFilename = nullptr;   /* never write imgui.ini into the game's own run directory */
  	/* (keyboard/gamepad navigation: set per frame in render_frame -- on with the full menu only) */
@@ -1102,7 +1104,21 @@ index 276150e..f234960 100644
  		depends on a DPI scale the headless path never sets, and picks a degenerate (zero-size) one */
  	ui::apply(15.0f, 1.0f);     /* the launcher's look (ui_theme.h), a point smaller: the menu sits over a 960x544 game */
  	g_has_window = window != nullptr; g_window = window;
-@@ -281,6 +290,13 @@ static const char *const g_shortcuts[][3] = {
+@@ -180,7 +191,12 @@ void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't
+ 	g_quit_card = false; g_rebind = g_prebind = -1; g_prebind_end = 0;
+ 	g_open = false; g_paused = false; apply_pause();
+ }
+-void overlay_toggle(void) { if (g_open) overlay_close(); else overlay_open(); }
++static std::atomic<int> g_thor_menu;   /* the menu asked for, where it's the lower screen's (Select + Start) */
++extern "C" int overlay_thor_menu(void) { return g_thor_menu; }   /* (how many times so far: the lower screen's drawer opens and closes by it) */
++void overlay_toggle(void) {
++	static const bool full = [] { const char *e = std::getenv("RECOMP_FULL_MENU"); return e && *e == '1'; }();
++	if (g_open) overlay_close(); else if (window_thor() && !full) g_thor_menu++; else overlay_open();
++}
+ void overlay_set_paused(int on) { if (g_ctx) { g_paused = on != 0; apply_pause(); } }
+ int overlay_game_paused(void) { return g_ctx && (g_open || g_paused); }
+ int overlay_wants_quit(void) { return g_want_quit.exchange(false); }
+@@ -281,6 +297,13 @@ static const char *const g_shortcuts[][3] = {
  	{"Mark the log (for a bug report: \"that just happened\")", "F5", "\u2014"},
  	{"Recentre the gyro", "\u2014", "R3"},
  };
@@ -1116,7 +1132,7 @@ index 276150e..f234960 100644
  static void volume_slider(void) {   /* (the bar's Game menu) */
  	prefs_load();
  	float pct = P.vol * 100.0f;
-@@ -470,24 +486,26 @@ static void page_game(void) {
+@@ -470,24 +493,26 @@ static void page_game(void) {
  extern "C" int camera_light(void); extern "C" void camera_light_set(int on);
  static void section_label(const char *s) { ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.4f)); ImGui::PushStyleColor(ImGuiCol_Text, ui::accent); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); }
  static void reference_table(const char *id, int (*count)(void), void (*row)(int, const char **, const char **, const char **)) {
@@ -1148,7 +1164,7 @@ index 276150e..f234960 100644
  		ui::row("Play with", window_kbm_active() ? "Keyboard and mouse in use. Hold Alt (Option) to free the cursor -- it is then the touch screen."
  		                                          : "Controller in use. Automatic follows the last device you touch.");
  		{	static const char *const ids[3] = {"auto", "pad", "kbm"}, *const names[3] = {"Automatic##in", "Controller##in", "Keyboard & mouse##in"};
-@@ -504,6 +522,7 @@ static void page_controls(void) {
+@@ -504,6 +529,7 @@ static void page_controls(void) {
  		  if (ImGui::SliderFloat("##ms", &sens, 0.1f, 5.0f, "%.2f×", ImGuiSliderFlags_Logarithmic)) { settings_set_float("mouse_sens", sens); settings_save(); } }
  		ui::row("Invert vertical look");
  		{ bool inv = settings_int("mouse_invert", 0) != 0; if (ui::toggle("mi", &inv)) { settings_set_int("mouse_invert", inv ? 1 : 0); settings_save(); } }
@@ -1156,7 +1172,7 @@ index 276150e..f234960 100644
  		ui::row("L and R buttons", "The shoulder pair that is the game's L and R (aim and fire in a shooter). The other pair holds the touch cursor, or is L2 and R2 in a PS TV layout.");
  		{ const char *b, *tr; shoulder_names(&b, &tr); char n0[40], n1[40]; snprintf(n0, sizeof n0, "Triggers (%s)##sb", tr); snprintf(n1, sizeof n1, "Bumpers (%s)##sb", b);
  		  const char *const names[2] = {n0, n1}; char cur[16]; int v = !strcmp(settings_str("shoulder_buttons", "triggers", cur, sizeof cur), "bumpers");
-@@ -524,6 +543,7 @@ static void page_controls(void) {
+@@ -524,6 +550,7 @@ static void page_controls(void) {
  		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2f×")) set_gyro_sens(P.gyro_sens);
  		ui::row("Recentre", "Makes the way the controller points now the centre. R3 does the same.");
  		if (ImGui::Button("Recentre the gyro")) motion_recenter();
@@ -1164,7 +1180,7 @@ index 276150e..f234960 100644
  		ui::row("Rear camera", "What the Vita's camera sees -- Uncharted's parchment puzzles want a light. F7 switches the lamp.");
  		{	static const char *const ids[3] = {"light", "webcam", "dark"}, *const names[3] = {"A lamp##cam", "This computer's camera##cam", "Darkness##cam"};
  			char cur[16]; settings_str("camera", "light", cur, sizeof cur);
-@@ -531,14 +551,16 @@ static void page_controls(void) {
+@@ -531,14 +558,16 @@ static void page_controls(void) {
  			if (ui::segmented(names, 3, &v)) { settings_set_str("camera", ids[v]); settings_save(); }
  			if (v == 0) { bool lit = camera_light() != 0; ImGui::SameLine(); ImGui::TextDisabled("lamp"); ImGui::SameLine(); if (ui::toggle("lamp", &lit)) camera_light_set(lit ? 1 : 0); }
  		}
@@ -1183,7 +1199,7 @@ index 276150e..f234960 100644
  		ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
  		const int nk = window_kb_count(), na = window_pad_count();
  		for (int i = 0; i < nk + (na - (nk - 4)); i++) {   // (the keys' rows; the pad's, from Cross on, share them; then the pad-only ones)
-@@ -548,7 +570,7 @@ static void page_controls(void) {
+@@ -548,7 +577,7 @@ static void page_controls(void) {
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (kb) { const char *k = window_kb_key_name(i); if (g_rebind == i) ImGui::TextColored(ui::accent, "Press a key…"); else ui::chip(k && *k ? k : "none", ui::text); }
  			ImGui::TableNextColumn();
@@ -1192,7 +1208,7 @@ index 276150e..f234960 100644
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (a >= 0) { const int in = window_pad_input(a); if (g_prebind == a) ImGui::TextColored(ui::accent, "Press a button…"); else ui::chip(pad_input_label(in), in < 0 ? ui::muted : ui::text); }
  			ImGui::TableNextColumn();
-@@ -561,10 +583,12 @@ static void page_controls(void) {
+@@ -561,10 +590,12 @@ static void page_controls(void) {
  		}
  		ImGui::EndTable();
  	}
@@ -1208,7 +1224,7 @@ index 276150e..f234960 100644
  	if (ui::rows_begin("bindscope")) {
  		ui::row("Different buttons for this game", "Off: every game uses the same keys and controller buttons. On: this game keeps its own, starting from the ones now.");
  		{ bool own = window_binds_own() != 0; if (ui::toggle("bo", &own)) window_binds_set_own(own ? 1 : 0); }
-@@ -583,20 +607,20 @@ static void page_help(void) {
+@@ -583,20 +614,20 @@ static void page_help(void) {
  		ImVec2 p = ImGui::GetCursorScreenPos(); const float h = ImGui::GetFontSize() * 1.5f;
  		ImGui::Dummy(ImVec2(ui::wordmark(ImGui::GetWindowDrawList(), p, h), h));
  	}
@@ -1233,7 +1249,7 @@ index 276150e..f234960 100644
  static int g_select_tab = -1;   /* the bar asked for this page (open_page): selected on the menu's next frame, then -1 */
  static int g_section = TAB_DISPLAY;
  static void open_page(int tab) { g_select_tab = tab; overlay_open(); }
-@@ -652,7 +676,7 @@ static void build_ui(void) {
+@@ -652,7 +683,7 @@ static void build_ui(void) {
  	ImGui::BeginChild("page", ImVec2(0, -foot), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
  	ImGui::PopStyleColor();
  	ui::heading(g_tab_names[g_section], em * 1.25f);
@@ -1242,7 +1258,7 @@ index 276150e..f234960 100644
  	if (focus_page) { ImGui::SetKeyboardFocusHere(); focus_page = false; }   /* (the page's first control) */
  	ImGui::Dummy(ImVec2(0, em * 0.2f));
  	static void (*const pages[TAB_N])(void) = {page_display, page_performance, page_game, page_controls, page_help};
-@@ -660,8 +684,9 @@ static void build_ui(void) {
+@@ -660,8 +691,9 @@ static void build_ui(void) {
  	ImGui::EndChild();
  	/* the foot */
  	ImGui::Dummy(ImVec2(0, em * 0.15f));
@@ -1254,7 +1270,7 @@ index 276150e..f234960 100644
  	else { ImGui::SameLine(); ImGui::TextDisabled("Esc, F10 or the PS button closes this menu"); }
  	const char *quit = quit_label();
  	float qw = ImGui::CalcTextSize(quit).x + ImGui::GetStyle().FramePadding.x * 2;
-@@ -706,8 +731,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
+@@ -706,8 +738,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
  static void menu_game(void) {
  	if (ImGui::MenuItem(g_paused ? "Resume" : "Pause")) overlay_set_paused(!g_paused);
  	ImGui::TextUnformatted("Volume"); ImGui::SameLine(); volume_slider();
@@ -1265,7 +1281,16 @@ index 276150e..f234960 100644
  	ImGui::Separator();
  	if (ImGui::MenuItem(quit_label())) g_want_quit = true;
  }
-@@ -922,8 +947,8 @@ static void build_toasts(float w, float hgt, double t) {
+@@ -841,7 +873,7 @@ extern "C" void overlay_toast_titled(const char *title, const char *body, double
+ 	std::lock_guard<std::mutex> l(g_toast_mx);
+ 	if (g_toast_qn == 8) { std::memmove(g_toast_q, g_toast_q + 1, sizeof g_toast_q[0] * 7); g_toast_qn--; }   /* (a burst: the oldest unseen goes) */
+ 	Toast &q = g_toast_q[g_toast_qn++];
+-	std::snprintf(q.title, sizeof q.title, "%s", title ? title : ""); std::snprintf(q.body, sizeof q.body, "%s", body ? body : "");
++	std::snprintf(q.title, sizeof q.title, "%s", title ? thor_of(title) : ""); std::snprintf(q.body, sizeof q.body, "%s", body ? thor_of(body) : "");
+ 	q.start = 0; q.until = seconds;   /* (a duration until taken in) */
+ }
+ extern "C" void overlay_toast(const char *msg, double seconds) { overlay_toast_titled(nullptr, msg, seconds); }
+@@ -922,8 +954,8 @@ static void build_toasts(float w, float hgt, double t) {
  }
  /* Game > Pause (not the menu): the picture stays, with this over it */
  static void build_pause_banner(float w, float hgt) {
@@ -1276,41 +1301,98 @@ index 276150e..f234960 100644
  	const ImVec2 s1 = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, l1), s2 = font->CalcTextSizeA(fs * 0.5f, FLT_MAX, 0.0f, l2);
  	const float pad = 12, bw = fmaxf(s1.x, s2.x) + 2 * pad, bh = s1.y + s2.y + 3 * pad;
  	const ImVec2 p0(w * 0.5f - bw * 0.5f, hgt * 0.5f - bh * 0.5f), p1(p0.x + bw, p0.y + bh);
-@@ -1027,7 +1052,7 @@ static void build_save_dialog(float w, float hgt) {
+@@ -993,14 +1025,14 @@ static void build_save_dialog(float w, float hgt) {
+ 	ImGui::SetWindowFontScale(s);
+ 	const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled), txt = ImGui::GetColorU32(ImGuiCol_Text);
+ 	if (kind == SAVEDLG_LIST) {
+-		ImGui::TextUnformatted(v.title[0] ? v.title : "Saved data");
++		ImGui::TextUnformatted(thor_of(v.title[0] ? v.title : "Saved data"));
+ 		ImGui::Separator();
+ 		if (g_sd_armed && v.nrows) {
+ 			if (keys_pressed(K_UP) && g_sd_sel > 0) { g_sd_sel--; moved = true; }
+ 			if (keys_pressed(K_DOWN) && g_sd_sel < v.nrows - 1) { g_sd_sel++; moved = true; }
+ 		}
+ 		if (g_sd_sel >= v.nrows) g_sd_sel = v.nrows ? v.nrows - 1 : 0;
+-		if (!v.nrows) ImGui::TextDisabled("There is no saved data.");
++		if (!v.nrows) ImGui::TextDisabled("%s", thor_of("There is no saved data."));
+ 		else {
+ 			const float lh = ImGui::GetTextLineHeight(), rowh = 3 * lh + 12 * s;
+ 			ImGui::BeginChild("rows", ImVec2(0, (rowh + ImGui::GetStyle().ItemSpacing.y) * (float)(v.nrows < 5 ? v.nrows : 5)));
+@@ -1019,17 +1051,17 @@ static void build_save_dialog(float w, float hgt) {
+ 					dl->AddText(font, fs, ImVec2(p.x + rw - dw - 6 * s, p.y + 4 * s), dim, r.date);
+ 					if (r.sub[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 6 * s + lh), txt, r.sub);
+ 					if (r.detail[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 8 * s + 2 * lh), dim, r.detail);
+-				} else dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 6 * s + lh), dim, "(empty)");
++				} else dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 6 * s + lh), dim, thor_of("(empty)"));
+ 				ImGui::PopID();
+ 			}
+ 			ImGui::EndChild();
+ 		}
  		if (ok && v.nrows) { answer = g_sd_sel; answered = true; }
  		ImGui::Separator();
- 		if (ImGui::Button("Back") || back) { answer = SAVEDLG_CANCEL; answered = true; }
+-		if (ImGui::Button("Back") || back) { answer = SAVEDLG_CANCEL; answered = true; }
 -		ImGui::SameLine(); ImGui::TextDisabled("  Cross / Enter: choose    Circle / Esc: back");
-+		ImGui::SameLine(); ImGui::TextDisabled(window_thor() ? "  Cross: choose    Circle: back" : "  Cross / Enter: choose    Circle / Esc: back");
++		if (ImGui::Button(thor_of("Back")) || back) { answer = SAVEDLG_CANCEL; answered = true; }
++		if (!window_thor()) ImGui::SameLine(), ImGui::TextDisabled("  Cross / Enter: choose    Circle / Esc: back");
  	} else if (kind == SAVEDLG_YESNO) {
- 		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.msg[0] ? v.msg : "Continue?"); ImGui::PopTextWrapPos();
+-		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.msg[0] ? v.msg : "Continue?"); ImGui::PopTextWrapPos();
++		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(thor_of(v.msg[0] ? v.msg : "Continue?")); ImGui::PopTextWrapPos();
  		ImGui::Spacing();
-@@ -1043,7 +1068,7 @@ static void build_save_dialog(float w, float hgt) {
+ 		if (g_sd_armed && (keys_pressed(K_SIDE) || keys_pressed(K_UP) || keys_pressed(K_DOWN))) g_sd_sel ^= 1;
+ 		static const char *const names[2] = {"Yes", "No"};
+@@ -1037,15 +1069,15 @@ static void build_save_dialog(float w, float hgt) {
+ 			if (b) ImGui::SameLine();
+ 			const bool sel = g_sd_sel == b;
+ 			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+-			if (ImGui::Button(names[b], ImVec2(90 * s, 0))) { answer = b ? SAVEDLG_NO : SAVEDLG_YES; answered = true; }
++			if (ImGui::Button(thor_of(names[b]), ImVec2(90 * s, 0))) { answer = b ? SAVEDLG_NO : SAVEDLG_YES; answered = true; }
+ 			if (sel) ImGui::PopStyleColor();
+ 			if (ImGui::IsItemHovered() && (ImGui::GetIO().MouseDelta.x || ImGui::GetIO().MouseDelta.y)) g_sd_sel = b;
  		}
  		if (ok) { answer = g_sd_sel ? SAVEDLG_NO : SAVEDLG_YES; answered = true; }
  		if (back) { answer = SAVEDLG_CANCEL; answered = true; }
 -		ImGui::SameLine(); ImGui::TextDisabled("  Cross / Enter    Circle / Esc: back");
-+		ImGui::SameLine(); ImGui::TextDisabled(window_thor() ? "  Cross    Circle: back" : "  Cross / Enter    Circle / Esc: back");
++		if (!window_thor()) ImGui::SameLine(), ImGui::TextDisabled("  Cross / Enter    Circle / Esc: back");
  	} else {   /* SAVEDLG_WAIT: the game closes it */
- 		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.msg[0] ? v.msg : "Please wait..."); ImGui::PopTextWrapPos();
+-		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.msg[0] ? v.msg : "Please wait..."); ImGui::PopTextWrapPos();
++		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(thor_of(v.msg[0] ? v.msg : "Please wait...")); ImGui::PopTextWrapPos();
  		if (v.percent >= 0) ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0));
-@@ -1108,7 +1133,8 @@ static void build_msg_dialog(float w, float hgt) {
+ 	}
+ 	ImGui::End();
+@@ -1084,7 +1116,7 @@ static void build_msg_dialog(float w, float hgt) {
+ 	ImGui::SetNextWindowBgAlpha(0.95f);
+ 	ImGui::Begin("##msgdlg", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+ 	ImGui::SetWindowFontScale(s);
+-	ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.msg[0] ? v.msg : "Please wait."); ImGui::PopTextWrapPos();
++	ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(thor_of(v.msg[0] ? v.msg : "Please wait.")); ImGui::PopTextWrapPos();
+ 	if (v.percent >= 0) { ImGui::Spacing(); ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0)); }
+ 	if (kind == 1) {
+ 		ImGui::Spacing();
+@@ -1101,14 +1133,14 @@ static void build_msg_dialog(float w, float hgt) {
+ 			const bool sel = g_md_sel == b;
+ 			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+ 			ImGui::PushID(b);
+-			if (ImGui::Button(v.label[b], ImVec2(bw, 0))) answer = b;
++			if (ImGui::Button(thor_of(v.label[b]), ImVec2(bw, 0))) answer = b;
+ 			ImGui::PopID();
+ 			if (sel) ImGui::PopStyleColor();
+ 			if (ImGui::IsItemHovered() && (ImGui::GetIO().MouseDelta.x || ImGui::GetIO().MouseDelta.y)) g_md_sel = b;
  		}
  		if (ok) answer = g_md_sel;
  		if (back) answer = v.back;
 -		ImGui::TextDisabled(v.back >= 0 ? (v.enter_circle ? "Circle / Enter: choose    Cross / Esc: back" : "Cross / Enter: choose    Circle / Esc: back")
-+		if (window_thor()) ImGui::TextDisabled(v.back >= 0 ? (v.enter_circle ? "Circle: choose    Cross: back" : "Cross: choose    Circle: back") : (v.enter_circle ? "Circle: choose" : "Cross: choose"));
-+		else ImGui::TextDisabled(v.back >= 0 ? (v.enter_circle ? "Circle / Enter: choose    Cross / Esc: back" : "Cross / Enter: choose    Circle / Esc: back")
++		if (!window_thor()) ImGui::TextDisabled(v.back >= 0 ? (v.enter_circle ? "Circle / Enter: choose    Cross / Esc: back" : "Cross / Enter: choose    Circle / Esc: back")
  		                                : (v.enter_circle ? "Circle / Enter: choose" : "Cross / Enter: choose"));
  	}
  	ImGui::End();
-@@ -1170,17 +1196,33 @@ static void build_ime_dialog(float w, float hgt) {
+@@ -1169,18 +1201,33 @@ static void build_ime_dialog(float w, float hgt) {
+ 	ImGui::TextDisabled("%u / %u", (unsigned)cdlg_utf16_units(g_ime_buf), maxlen);
  	bool ok = (enter && !multi) || pad_ok, cancelled = cancel;
  	if (ImGui::Button(label, ImVec2(100 * s, 0))) ok = true;
- 	ImGui::SameLine(); if (ImGui::Button("Cancel", ImVec2(100 * s, 0))) cancelled = true;
+-	ImGui::SameLine(); if (ImGui::Button("Cancel", ImVec2(100 * s, 0))) cancelled = true;
 -	ImGui::TextDisabled(v.enter_circle ? "Enter or Circle: %s    Esc or Cross: cancel" : "Enter or Cross: %s    Esc or Circle: cancel", label);
-+	if (window_thor()) ImGui::TextDisabled(v.enter_circle ? "Circle: %s    Cross: cancel" : "Cross: %s    Circle: cancel", label);
-+	else ImGui::TextDisabled(v.enter_circle ? "Enter or Circle: %s    Esc or Cross: cancel" : "Enter or Cross: %s    Esc or Circle: cancel", label);
++	ImGui::SameLine(); if (ImGui::Button(thor_of("Cancel"), ImVec2(130 * s, 0))) cancelled = true;
++	if (!window_thor()) ImGui::TextDisabled(v.enter_circle ? "Enter or Circle: %s    Esc or Cross: cancel" : "Enter or Cross: %s    Esc or Circle: cancel", label);
  	ImGui::End();
  	if (ok) imedlg_answer(g_ime_seq, 1, g_ime_buf);
  	else if (cancelled) imedlg_answer(g_ime_seq, 0, "");
@@ -1339,7 +1421,7 @@ index 276150e..f234960 100644
  	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
  	if (g_dismiss_req) {   /* Escape: the menus close, the bar leaves, and the pointer sitting in the top zone doesn't bring it straight back */
  		g_dismiss_req = false;
-@@ -1190,9 +1232,9 @@ static void build_closed(void) {
+@@ -1190,9 +1237,9 @@ static void build_closed(void) {
  	if (g_has_window) {
  		if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
  			g_toast_checked = true;
@@ -1351,7 +1433,7 @@ index 276150e..f234960 100644
  		}
  		const ImVec2 m = io.MousePos;
  		const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
-@@ -1227,7 +1269,7 @@ static void build_closed(void) {
+@@ -1227,7 +1274,7 @@ static void build_closed(void) {
  		if (g_layout_ask && !g_layout_card && !g_intro && !g_open) { g_layout_card = true; g_open = true; apply_pause(); }   /* (the game waits for it: before the prep card) */
  		else if (ps == 1 && !g_intro && !g_open && !g_layout_card) { g_prep_card = true; g_open = true; apply_pause(); }
  		else if (ps == 2 && total > 0) build_prep_corner(w, hgt, done, total);
@@ -1360,7 +1442,7 @@ index 276150e..f234960 100644
  	}
  	if (g_bar_vis > 0) build_bar(w);
  	if (g_tab_a > 0) build_tab(w, t);
-@@ -1538,9 +1580,10 @@ static void build_prep(void) {
+@@ -1538,9 +1585,10 @@ static void build_prep(void) {
  	else ps = gfx_gpu_shader_prep(&done, &total, &eta);
  	if (ps != 1) {   /* the builds are done (or the card was never meant): back to the game */
  		g_prep_card = false; g_open = false; g_paused = false; apply_pause();
@@ -1372,7 +1454,7 @@ index 276150e..f234960 100644
  	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
  	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.78f));   /* (the paused game, dimmed behind it) */
  	const float cw = fminf(vp->Size.x - 2 * em, 30 * em);
-@@ -1550,7 +1593,7 @@ static void build_prep(void) {
+@@ -1550,7 +1598,7 @@ static void build_prep(void) {
  	ImGui::Begin("##prepcard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
  	ui::heading("Preparing shaders", em * 1.35f);
  	const char *game = std::getenv("RECOMP_GAME_NAME"); char body[256];
@@ -1381,6 +1463,30 @@ index 276150e..f234960 100644
  	ImGui::TextWrapped("%s", body);
  	ImGui::Dummy(ImVec2(0, em * 0.3f));
  	char a[16], b[16], over[48]; fmt_count(a, sizeof a, done); fmt_count(b, sizeof b, total); snprintf(over, sizeof over, "%s of %s", a, b);
+@@ -1621,19 +1669,19 @@ static void build_quit(void) {
+ 	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
+ 	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.55f));
+ 	const char *game = std::getenv("RECOMP_GAME_NAME"); char title[160];
+-	snprintf(title, sizeof title, "Quit %s?", game && *game ? game : "the game");
++	snprintf(title, sizeof title, thor_of("Quit %s?"), game && *game ? game : "the game");
+ 	ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+ 	ImGui::SetNextWindowSizeConstraints(ImVec2(fminf(vp->Size.x - 2 * em, 24 * em), 0), ImVec2(fminf(vp->Size.x - 2 * em, 24 * em), vp->Size.y));
+ 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em * 1.4f, em * 1.2f));
+ 	ImGui::Begin("##quitcard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+ 	ui::heading(title, em * 1.35f);
+-	ui::muted_wrapped("Progress since your last save will be lost.");
++	ui::muted_wrapped(thor_of("Progress since your last save will be lost."));
+ 	ImGui::Dummy(ImVec2(0, em * 0.3f));
+ 	if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+-	if (ui::primary_button("Keep playing")) overlay_close();
++	if (ui::primary_button(thor_of("Keep playing"))) overlay_close();
+ 	ImGui::SameLine();
+ 	ImGui::PushStyleColor(ImGuiCol_Text, ui::error);
+-	if (ImGui::Button(quit_label())) g_want_quit = true;
++	if (ImGui::Button(window_thor() ? thor_of("Quit") : quit_label())) g_want_quit = true;
+ 	ImGui::PopStyleColor();
+ 	ImGui::End();
+ 	ImGui::PopStyleVar();
 diff --git a/runtime/ui/ui_theme.h b/runtime/ui/ui_theme.h
 index 064594b..defbdef 100644
 --- a/runtime/ui/ui_theme.h
@@ -1395,7 +1501,7 @@ index 064594b..defbdef 100644
  	return io.Fonts->AddFontDefaultVector();
  }
 diff --git a/runtime/ui/window.c b/runtime/ui/window.c
-index 24f7e93..14a30d0 100644
+index 24f7e93..0712e1b 100644
 --- a/runtime/ui/window.c
 +++ b/runtime/ui/window.c
 @@ -94,6 +94,20 @@ enum { TP_FINGERS = 2, REAR_Y0 = 108, REAR_Y1 = 889 };
@@ -1479,6 +1585,15 @@ index 24f7e93..14a30d0 100644
  	  aspect_mode = !strcmp(b, "stretch") ? ASPECT_STRETCH : !strcmp(b, "fill") ? ASPECT_FILL : ASPECT_FIT; }   /* window_set_aspect also saves: read it in directly instead, nothing changed yet */
  	if (settings_int("fullscreen", 0)) SDL_SetWindowFullscreen(win, true);
  	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
+@@ -1144,7 +1162,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) { pad_back = 0; pad_combo_latch = 0; }
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) pad_start = 1;
+ 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) { pad_start = 0; pad_combo_latch = 0; }
+-			if (pad_back && pad_start && !pad_combo_latch) { pad_combo_latch = 1; overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
++			if (pad_back && pad_start && !pad_combo_latch) { pad_combo_latch = 1; overlay_toggle(); if (window_thor() && !overlay_is_open()) { buttons &= ~(SELECT | START); continue; }   /* (the lower screen's: the game sees neither) */ if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
+ 			/* exclusive while open: the menu gets every key/mouse/gamepad event instead of the game
+ 			 * (which is paused anyway -- display.c) */
+ 			if (overlay_is_open()) { overlay_process_event(&e); continue; }
 @@ -1293,7 +1311,7 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (on && pstv) { kbm_used(); on = 0; }
  			static int said;

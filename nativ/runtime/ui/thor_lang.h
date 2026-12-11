@@ -6,6 +6,13 @@
 extern "C" uint32_t game_system_language(void);   /* (apputil.c) */
 namespace thorlang {
 enum { SAYS = 7, PAUSED = 7, RESUME = 8, N = 9 };
+/* the language's row below: English 0 */
+inline int index(void) {
+	static const int ids[] = {1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16};
+	static int at = -1;
+	if (at < 0) { at = 0; const int id = (int)game_system_language(); for (int i = 0; i < (int)(sizeof ids / sizeof *ids); i++) if (ids[i] == id) at = i; }
+	return at;
+}
 inline const char *tr(int what) {
 	static const struct { int id; const char *t[N]; } L[] = {
 		{1, {"Cutting out the cardboard", "Threading the needle", "Fluffing up the clouds", "Hanging the stars", "Sewing on the buttons", "Gluing down the hills", "Looking for the scissors", "PAUSED", "Close the menu on the lower screen to go on"}},
@@ -22,8 +29,6 @@ inline const char *tr(int what) {
 		{15, {"Klipper ut pappen", "Træ i nåla", "Rister skyene", "Henger opp stjernene", "Syr på knappene", "Limer fast åsene", "Leter etter saksa", "PAUSE", "Lukk menyen på den nedre skjermen for å fortsette"}},
 		{16, {"Wycinamy karton", "Nawlekamy igłę", "Spulchniamy chmury", "Wieszamy gwiazdy", "Przyszywamy guziki", "Przyklejamy pagórki", "Szukamy nożyczek", "PAUZA", "Zamknij menu na dolnym ekranie, aby grać dalej"}},
 	};
-	static int at = -1;
-	if (at < 0) { at = 0; const int id = (int)game_system_language(); for (int i = 0; i < (int)(sizeof L / sizeof *L); i++) if (L[i].id == id) at = i; }
-	return L[at].t[what];
+	return L[index()].t[what];
 }
 }

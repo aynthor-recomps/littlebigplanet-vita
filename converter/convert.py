@@ -142,7 +142,11 @@ def main():
     step(6, "Building it for the Thor (10 to 30 minutes)")
     vr("build", TITLE)
     step(7, "Making the app")
+    # the app's signature, the same for every version made on this computer: else a new one can't go over the old
+    here = os.path.join(d, "android", "debug.keystore"); kept = os.path.expanduser("~/.littlebigplanet-thor/app.keystore")
+    if os.path.isfile(kept): shutil.copyfile(kept, here)
     run([py, os.path.join(d, "android", "make-apk.py"), TITLE], env=env, cwd=d)
+    if not os.path.isfile(kept): os.makedirs(os.path.dirname(kept), exist_ok=True); shutil.copyfile(here, kept)
     os.makedirs(out, exist_ok=True)
     shutil.copyfile(os.path.join(d, "android", "build", TITLE + ".apk"), os.path.join(out, "LittleBigPlanet.apk"))
     shutil.rmtree(os.path.join(out, TITLE), ignore_errors=True)

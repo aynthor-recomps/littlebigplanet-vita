@@ -15,6 +15,7 @@ public final class ThorBridge {
     public static native int renderScale();
     public static native void setFps(boolean on);
     public static native boolean fps();
+    public static native int menu();   /* how many times Select + Start asked for the settings */
     public static native void setPaused(boolean on);
 
     /* the calls before libmain is loaded (or on a build without it) do nothing rather than crash the app */

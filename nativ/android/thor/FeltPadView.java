@@ -62,6 +62,7 @@ public class FeltPadView extends View {
 
     /* ---- drawing */
     @Override protected void onDraw(Canvas c) {
+        k.letters(lang);
         if (board != null) c.drawBitmap(board, 0, 0, null);
         if (!drawer) k.button(c, btnX, btnY, btnR, btnPressed, false);
         if (!drawer) k.tag(c, 142 * k.dp, btnY, 220 * k.dp, 44 * k.dp, -3, Craft.PAPER, Craft.INK, tr(Lang.PAD), null);
@@ -224,6 +225,19 @@ public class FeltPadView extends View {
         app.startActivity(i, android.app.ActivityOptions.makeBasic().setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle());
         Runtime.getRuntime().exit(0);
     }
+
+    /* Select + Start: the settings, opened and closed from the controller */
+    private int menus = -1;
+    private final Runnable menuPoll = new Runnable() { @Override public void run() {
+        if (ThorBridge.ready()) {
+            int n = ThorBridge.menu();
+            if (menus >= 0 && n != menus) { if (drawer && page) { page = false; invalidate(); } else openDrawer(!drawer); }
+            menus = n;
+        }
+        postDelayed(this, 80);
+    } };
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); post(menuPoll); }
+    @Override protected void onDetachedFromWindow() { removeCallbacks(menuPoll); super.onDetachedFromWindow(); }
 
     private int slot(int pointer) {
         for (int i = 0; i < MAX; i++) if (pointer >= 0 ? fid[i] == pointer : fid[i] < 0) return i;

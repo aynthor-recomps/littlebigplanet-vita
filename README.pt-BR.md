@@ -47,7 +47,7 @@ Você precisa da sua própria cópia do jogo, **versão europeia** (PCSF00021), 
 | Modelo | Chip | RAM | Situação |
 |:--|:--|:--|:--|
 | **Thor Max** / **Pro** / **Thor** | Snapdragon 8 Gen 2 | 16 / 12 / 8 GB | 🟢 Testado num Thor Pro: 30 fps em 2× |
-| **Thor Lite** | Snapdragon 865 | 8 GB | 🟡 Ainda não testado. Se ficar lento, diminua **Resolution** nas configurações |
+| **Thor Lite** | Snapdragon 865 | 8 GB | 🟡 Ainda não testado. Se ficar lento, diminua a **Resolução** nas configurações |
 
 Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pausas curtas.
 
@@ -94,7 +94,7 @@ Ele não tem certificado pago: Ajustes do Sistema → Privacidade e Segurança �
 | L1 / R1 | L / R |
 | Tela de cima | A tela de toque do Vita |
 | Tela de baixo, ou **L2** + tela de cima | O painel traseiro |
-| A engrenagem vermelha, na tela de baixo | Configurações (o jogo pausa) |
+| A engrenagem vermelha, na tela de baixo, ou **Select + Start** | Configurações (o jogo pausa) |
 
 ## Créditos e licença
 
