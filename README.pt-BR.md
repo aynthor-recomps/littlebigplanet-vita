@@ -12,6 +12,12 @@
 
 </div>
 
+> [!CAUTION]
+> ## O jogo NÃO vem junto
+> - **Nós não damos, não vendemos e não passamos link do jogo**, e não dizemos onde conseguir. Você precisa da **sua própria cópia** do *LittleBigPlanet PS Vita* (versão europeia).
+> - **Conseguir os arquivos do jogo é por sua conta.** Por favor, não peça aqui: essas perguntas não serão respondidas.
+> - O arquivo do sistema do PS Vita é o único que podemos indicar: é grátis, [no site da própria PlayStation](https://www.playstation.com/pt-br/support/hardware/psvita/system-software/).
+
 ## Índice
 
 - [Baixar](#baixar)
@@ -23,7 +29,7 @@
 
 ## Baixar
 
-**1. Primeiro, o jogo.** Você precisa da sua própria cópia: os [4 arquivos do jogo](#-primeiro-para-todo-mundo-os-4-arquivos-do-jogo).
+**1. Primeiro, o jogo.** É por sua conta: [quais arquivos e em que pasta pôr](#-primeiro-para-todo-mundo-monte-a-pasta).
 
 **2. Depois, os nossos arquivos:**
 
@@ -38,18 +44,28 @@
 ## Como instalar
 
 > [!IMPORTANT]
-> **O `.apk` não é o jogo.** Primeiro você precisa do jogo inteiro: os 4 arquivos abaixo, da sua própria cópia. Sem eles, nada funciona.
+> **O `.apk` sozinho não faz nada.** Primeiro você precisa de **4 arquivos**: 3 do **jogo** e 1 do **PS Vita**.
 
-### 🟡 Primeiro, para todo mundo: os 4 arquivos do jogo
+### 🟡 Primeiro, para todo mundo: monte a pasta
 
-Crie uma pasta chamada **LittleBigPlanet** e ponha estes arquivos nela. Os nomes dos `.pkg` podem ser quaisquer.
+Crie uma pasta nova com o nome **`LittleBigPlanet Arquivos`**. É a pasta do jogo, então ponha estes 4 arquivos nela:
 
-| | Arquivo | O que é |
-|:--|:--|:--|
-| 🎮 | `.pkg` (o maior) | **O jogo**, versão europeia (PCSF00021) |
-| ⬆️ | `.pkg` (o outro) | **A atualização 1.22** |
-| 🔑 | `work.bin` ou um arquivo `.rif` | **A licença** da sua cópia, do seu próprio Vita |
-| ⚙️ | `PSVUPDAT.PUP` | **O sistema do Vita** (3.74), do site do PlayStation |
+| | Arquivo | O que é | Onde conseguir |
+|:--|:--|:--|:--|
+| 🎮 **Jogo** | `.pkg` (o maior) | O jogo LittleBigPlanet PS Vita, versão europeia (PCSF00021) | ❌ **Por sua conta**, da sua própria cópia |
+| 🎮 **Jogo** | `.pkg` (o outro) | A atualização 1.22 do jogo | ❌ **Por sua conta** |
+| 🎮 **Jogo** | `work.bin` ou um arquivo `.rif` | A licença da sua cópia, do seu próprio Vita | ❌ **Por sua conta** |
+| ⚙️ **PS Vita** | `PSVUPDAT.PUP` | O sistema do PS Vita (3.74) | ✅ **[Baixe no site da PlayStation](https://www.playstation.com/pt-br/support/hardware/psvita/system-software/)**, grátis |
+
+Tem que ficar assim (os `.pkg` podem ter qualquer nome):
+
+```text
+📁 LittleBigPlanet Arquivos
+   ├── 🎮 jogo.pkg          o jogo
+   ├── 🎮 atualizacao.pkg   a atualização 1.22
+   ├── 🎮 work.bin          a licença
+   └── ⚙️ PSVUPDAT.PUP      o sistema do PS Vita
+```
 
 ### Agora escolha UM jeito
 
@@ -65,10 +81,10 @@ Não precisa de computador para converter. Tenha 10 GB livres, o carregador e in
 
 <img src="docs/images/guide/thor-pt.gif" alt="Animação: como instalar no Thor, passo a passo" width="100%">
 
-1. Ponha a pasta **LittleBigPlanet**, com os **4 arquivos**, dentro da pasta **Download** do Thor.
+1. Ponha a pasta **LittleBigPlanet Arquivos**, com os **4 arquivos**, dentro da pasta **Download** do Thor.
 2. No Thor, baixe o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** e toque nele para instalar. Se o Android perguntar, permita.
 3. Abra o jogo e toque em **Escolher pasta**.
-4. Toque em **Download**, depois na sua pasta **LittleBigPlanet**, depois em **USE THIS FOLDER** (usar esta pasta) e em **ALLOW** (permitir).
+4. Toque em **Download**, depois na sua pasta **LittleBigPlanet Arquivos**, depois em **USE THIS FOLDER** (usar esta pasta) e em **ALLOW** (permitir).
 5. **Espere uns 25 minutos**, com o app aberto e o Thor carregando. Se fechar, abra de novo e ele continua.
 6. Toque em **Jogar**. Pronto! Da próxima vez, é só abrir o jogo.
 
@@ -85,14 +101,14 @@ O PC converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres e
 
 <img src="docs/images/guide/windows-pt.gif" alt="Animação: como converter num PC com Windows, passo a passo" width="100%">
 
-1. **No PC:** confira se a pasta **LittleBigPlanet** tem os **4 arquivos**.
+1. **No PC:** confira se a pasta **LittleBigPlanet Arquivos** tem os **4 arquivos**.
 2. Baixe **[o conversor para Windows](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip)**. Clique nele com o botão direito e escolha **Extrair tudo**.
 3. Abra a pasta, depois **converter**, e dê dois cliques em **LittleBigPlanet Converter.bat**. Se o Windows bloquear: **Mais informações** → **Executar assim mesmo**.
-4. Escolha a sua pasta **LittleBigPlanet** e aperte **OK**. Espere aparecer **Done** (pronto), de 10 a 30 minutos.
-5. Dentro da sua pasta agora existe **LittleBigPlanet for the Thor** e, dentro dela, **PCSF00021**.
-6. Ligue o Thor no PC com um cabo USB (no Thor, escolha **Transferência de arquivos**) e copie a **PCSF00021** para a pasta **Download** dele.
+4. Escolha a sua pasta **LittleBigPlanet Arquivos** e aperte **OK**. Espere aparecer **Done** (pronto), de 10 a 30 minutos.
+5. Junto dos seus arquivos agora existe uma pasta nova, **LittleBigPlanet Ready** (pronta): é o seu jogo, já convertido.
+6. Ligue o Thor no PC com um cabo USB (no Thor, escolha **Transferência de arquivos**) e copie a **LittleBigPlanet Ready** para a pasta **Download** dele.
 7. **No Thor:** baixe o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** e toque nele para instalar. Se o Android perguntar, permita.
-8. Abra o jogo e toque em **Escolher pasta** → **Download** → **PCSF00021** → **USE THIS FOLDER** (usar esta pasta) → **ALLOW** (permitir).
+8. Abra o jogo e toque em **Escolher pasta** → **Download** → **LittleBigPlanet Ready** → **USE THIS FOLDER** (usar esta pasta) → **ALLOW** (permitir).
 9. Espere copiar e toque em **Jogar**. Pronto!
 
 <details>
@@ -108,15 +124,15 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 
 <img src="docs/images/guide/mac-pt.gif" alt="Animação: como converter num Mac, passo a passo" width="100%">
 
-1. **No Mac:** confira se a pasta **LittleBigPlanet** tem os **4 arquivos**.
+1. **No Mac:** confira se a pasta **LittleBigPlanet Arquivos** tem os **4 arquivos**.
 2. Instale o **[Python](https://www.python.org/downloads/)**, como qualquer programa.
 3. Baixe **[o conversor para Mac](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-macOS.zip)** e dê dois cliques nele para descompactar.
 4. Abra a pasta, depois **converter**, e dê dois cliques em **LittleBigPlanet Converter.command**. Se o Mac bloquear: Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**.
-5. Escolha a sua pasta **LittleBigPlanet**. Espere aparecer **Done** (pronto), de 10 a 30 minutos.
-6. Dentro da sua pasta agora existe **LittleBigPlanet for the Thor** e, dentro dela, **PCSF00021**.
-7. Copie a **PCSF00021** para a pasta **Download** do Thor, pelo cabo USB com o [OpenMTP](https://openmtp.ganeshrvel.com) (sozinho, o Mac não enxerga o Android) ou num cartão de memória.
+5. Escolha a sua pasta **LittleBigPlanet Arquivos**. Espere aparecer **Done** (pronto), de 10 a 30 minutos.
+6. Junto dos seus arquivos agora existe uma pasta nova, **LittleBigPlanet Ready** (pronta): é o seu jogo, já convertido.
+7. Copie a **LittleBigPlanet Ready** para a pasta **Download** do Thor, pelo cabo USB com o [OpenMTP](https://openmtp.ganeshrvel.com) (sozinho, o Mac não enxerga o Android) ou num cartão de memória.
 8. **No Thor:** baixe o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** e toque nele para instalar. Se o Android perguntar, permita.
-9. Abra o jogo e toque em **Escolher pasta** → **Download** → **PCSF00021** → **USE THIS FOLDER** (usar esta pasta) → **ALLOW** (permitir).
+9. Abra o jogo e toque em **Escolher pasta** → **Download** → **LittleBigPlanet Ready** → **USE THIS FOLDER** (usar esta pasta) → **ALLOW** (permitir).
 10. Espere copiar e toque em **Jogar**. Pronto!
 
 <details>
@@ -130,7 +146,7 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 
 | O que acontece | O que fazer |
 |:--|:--|
-| **"Can't use this folder"** (não dá para usar esta pasta) | Você está na própria Download. Entre mais uma: toque em **LittleBigPlanet** (ou **PCSF00021**) |
+| **"Can't use this folder"** (não dá para usar esta pasta) | Você está na própria Download. Entre mais uma: toque em **LittleBigPlanet Arquivos** (ou **LittleBigPlanet Ready**) |
 | **Diz que falta um arquivo** | Confira se os 4 arquivos estão na pasta e se o jogo é o europeu |
 | **O .apk não instala por cima de uma versão antiga** | A 1.0 e a 1.1 têm outra assinatura: desinstale a antiga antes (isso apaga os saves dela) |
 

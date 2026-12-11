@@ -12,6 +12,12 @@
 
 </div>
 
+> [!CAUTION]
+> ## The game is NOT included
+> - **We do not give, sell or link to the game**, and we don't say where to get it. You need **your own copy** of *LittleBigPlanet PS Vita* (European version).
+> - **Getting the game's files is up to you.** Please don't ask for them here: those questions won't be answered.
+> - The PS Vita's system file is the only one we can link to: it is free, [on PlayStation's own site](https://www.playstation.com/en-us/support/hardware/psvita/system-software/).
+
 ## Contents
 
 - [Download](#download)
@@ -23,7 +29,7 @@
 
 ## Download
 
-**1. First, the game.** You need your own copy: the [4 files of the game](#-first-everyone-the-4-files-of-the-game).
+**1. First, the game.** You get it yourself: [what files, and the folder to put them in](#-first-everyone-make-the-folder).
 
 **2. Then, our files:**
 
@@ -38,18 +44,28 @@
 ## How to install
 
 > [!IMPORTANT]
-> **The `.apk` is not the game.** First you need the whole game: the 4 files below, from your own copy. Without them, nothing works.
+> **The `.apk` alone does nothing.** First you need **4 files**: 3 from the **game** and 1 from the **PS Vita**.
 
-### 🟡 First, everyone: the 4 files of the game
+### 🟡 First, everyone: make the folder
 
-Make a folder called **LittleBigPlanet** and put these in it. The names of the `.pkg` files can be anything.
+Make a new folder and call it **`LittleBigPlanet Files`**. It holds the game, so put these 4 files in it:
 
-| | File | What it is |
-|:--|:--|:--|
-| 🎮 | `.pkg` (the big one) | **The game**, European version (PCSF00021) |
-| ⬆️ | `.pkg` (the other one) | **The 1.22 update** |
-| 🔑 | `work.bin` or a `.rif` file | **The licence** of your copy, from your own Vita |
-| ⚙️ | `PSVUPDAT.PUP` | **The Vita's system software** (3.74), from PlayStation's site |
+| | File | What it is | Where to get it |
+|:--|:--|:--|:--|
+| 🎮 **Game** | `.pkg` (the big one) | The LittleBigPlanet PS Vita game, European version (PCSF00021) | ❌ **You get it yourself**, from your own copy |
+| 🎮 **Game** | `.pkg` (the other one) | The game's 1.22 update | ❌ **You get it yourself** |
+| 🎮 **Game** | `work.bin` or a `.rif` file | The licence of your copy, from your own Vita | ❌ **You get it yourself** |
+| ⚙️ **PS Vita** | `PSVUPDAT.PUP` | The PS Vita's system (3.74) | ✅ **[Download it from PlayStation](https://www.playstation.com/en-us/support/hardware/psvita/system-software/)**, free |
+
+It should look like this (the `.pkg` files can have any name):
+
+```text
+📁 LittleBigPlanet Files
+   ├── 🎮 game.pkg          the game
+   ├── 🎮 update.pkg        the 1.22 update
+   ├── 🎮 work.bin          the licence
+   └── ⚙️ PSVUPDAT.PUP      the PS Vita's system
+```
 
 ### Now choose ONE way
 
@@ -65,10 +81,10 @@ No computer needed to convert. Have 10 GB free, the charger and the internet.
 
 <img src="docs/images/guide/thor-en.gif" alt="Animation: installing on the Thor, step by step" width="100%">
 
-1. Put the **LittleBigPlanet** folder, with the **4 files**, inside the Thor's **Download** folder.
+1. Put the **LittleBigPlanet Files** folder, with the **4 files**, inside the Thor's **Download** folder.
 2. On the Thor, download **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** and tap it to install. If Android asks, allow it.
 3. Open the game and tap **Choose folder**.
-4. Tap **Download**, then your **LittleBigPlanet** folder, then **USE THIS FOLDER**, then **ALLOW**.
+4. Tap **Download**, then your **LittleBigPlanet Files** folder, then **USE THIS FOLDER**, then **ALLOW**.
 5. **Wait about 25 minutes**, with the app open and the Thor charging. If it closes, open it again and it goes on.
 6. Tap **Play**. Done! Next time, just open the game.
 
@@ -85,14 +101,14 @@ The PC converts, then you copy the result to the Thor. Have 7 GB free and the in
 
 <img src="docs/images/guide/windows-en.gif" alt="Animation: converting on a Windows PC, step by step" width="100%">
 
-1. **On the PC:** check that the **LittleBigPlanet** folder has the **4 files**.
+1. **On the PC:** check that the **LittleBigPlanet Files** folder has the **4 files**.
 2. Download **[the Windows converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip)**. Right-click it and choose **Extract All**.
 3. Open the folder, then **converter**, and double-click **LittleBigPlanet Converter.bat**. If Windows blocks it: **More info** → **Run anyway**.
-4. Choose your **LittleBigPlanet** folder and press **OK**. Wait until it says **Done** (10 to 30 minutes).
-5. Inside your folder there is now **LittleBigPlanet for the Thor**, and inside that, **PCSF00021**.
-6. Connect the Thor with a USB cable (on the Thor, choose **File transfer**) and copy **PCSF00021** into its **Download** folder.
+4. Choose your **LittleBigPlanet Files** folder and press **OK**. Wait until it says **Done** (10 to 30 minutes).
+5. Next to your files there is now a new folder, **LittleBigPlanet Ready**: that is your game, converted.
+6. Connect the Thor with a USB cable (on the Thor, choose **File transfer**) and copy **LittleBigPlanet Ready** into its **Download** folder.
 7. **On the Thor:** download **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** and tap it to install. If Android asks, allow it.
-8. Open the game and tap **Choose folder** → **Download** → **PCSF00021** → **USE THIS FOLDER** → **ALLOW**.
+8. Open the game and tap **Choose folder** → **Download** → **LittleBigPlanet Ready** → **USE THIS FOLDER** → **ALLOW**.
 9. Wait for the copy and tap **Play**. Done!
 
 <details>
@@ -108,15 +124,15 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 
 <img src="docs/images/guide/mac-en.gif" alt="Animation: converting on a Mac, step by step" width="100%">
 
-1. **On the Mac:** check that the **LittleBigPlanet** folder has the **4 files**.
+1. **On the Mac:** check that the **LittleBigPlanet Files** folder has the **4 files**.
 2. Install **[Python](https://www.python.org/downloads/)**, like any other program.
 3. Download **[the Mac converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-macOS.zip)** and double-click it to unzip.
 4. Open the folder, then **converter**, and double-click **LittleBigPlanet Converter.command**. If the Mac blocks it: System Settings → Privacy & Security → **Open Anyway**.
-5. Choose your **LittleBigPlanet** folder. Wait until it says **Done** (10 to 30 minutes).
-6. Inside your folder there is now **LittleBigPlanet for the Thor**, and inside that, **PCSF00021**.
-7. Copy **PCSF00021** into the Thor's **Download** folder, by USB cable with [OpenMTP](https://openmtp.ganeshrvel.com) (a Mac alone doesn't see Android), or on a memory card.
+5. Choose your **LittleBigPlanet Files** folder. Wait until it says **Done** (10 to 30 minutes).
+6. Next to your files there is now a new folder, **LittleBigPlanet Ready**: that is your game, converted.
+7. Copy **LittleBigPlanet Ready** into the Thor's **Download** folder, by USB cable with [OpenMTP](https://openmtp.ganeshrvel.com) (a Mac alone doesn't see Android), or on a memory card.
 8. **On the Thor:** download **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** and tap it to install. If Android asks, allow it.
-9. Open the game and tap **Choose folder** → **Download** → **PCSF00021** → **USE THIS FOLDER** → **ALLOW**.
+9. Open the game and tap **Choose folder** → **Download** → **LittleBigPlanet Ready** → **USE THIS FOLDER** → **ALLOW**.
 10. Wait for the copy and tap **Play**. Done!
 
 <details>
@@ -130,7 +146,7 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 
 | What happens | What to do |
 |:--|:--|
-| **"Can't use this folder"** | You are in Download itself. Go one folder in: tap **LittleBigPlanet** (or **PCSF00021**) |
+| **"Can't use this folder"** | You are in Download itself. Go one folder in: tap **LittleBigPlanet Files** (or **LittleBigPlanet Ready**) |
 | **It says a file is missing** | Check that the 4 files are in the folder, and that the game is the European one |
 | **The .apk won't install over an old version** | Versions 1.0 and 1.1 have another signature: uninstall the old one first (this deletes its saves) |
 

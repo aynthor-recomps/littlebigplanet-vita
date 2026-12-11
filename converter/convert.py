@@ -4,7 +4,7 @@
     converter/convert.py <folder with your files> [--out <folder>] [--check]
 
 The folder holds the game (.pkg), its 1.22 update (.pkg), their licence (work.bin or .rif) and Sony's firmware update
-(PSVUPDAT.PUP). Out comes one folder, PCSF00021, for the app to open (LittleBigPlanet.apk, the same for everyone: it has
+(PSVUPDAT.PUP). Out comes one folder, "LittleBigPlanet Ready", for the app to open (LittleBigPlanet.apk, the same for everyone: it has
 nothing of the game). Nothing is sent anywhere, and the result is for this player only.
 """
 import argparse, glob, os, shutil, subprocess, sys, time
@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 TITLE = "PCSF00021"; VERSION = "1.22"
+READY = "LittleBigPlanet Ready"   # (the folder to copy to the Thor; the app takes it by what is in it, under any name)
 WIN = os.name == "nt"; ANDROID = os.environ.get("LBP_ANDROID") == "1"   # (ANDROID: run by the app, on the Thor)
 TOOLS = os.environ.get("LBP_TOOLS") or os.path.join(ROOT, "tools")      # Nativ's stages, this port's changes over them (make_kit.py)
 PACKAGES = ("capstone==5.0.9", "pycryptodome==3.24.0", "ziglang==0.17.1")
@@ -90,7 +91,7 @@ def find(folder, py, env):
     """the player's files: game, update, licence, firmware"""
     got = {}
     for d, sub, names in os.walk(folder):
-        sub[:] = [s for s in sub if not s.startswith(".") and s != TITLE]
+        sub[:] = [s for s in sub if not s.startswith(".") and s not in (TITLE, READY, READY + ".part")]
         if os.path.relpath(d, folder).count(os.sep) >= 2: sub[:] = []
         for f in sorted(names):
             p = os.path.join(d, f); low = f.lower()
@@ -227,7 +228,7 @@ def convert(folder, out, work, check=False):
     build(recomp, os.path.join(work, "obj"), so, z, lib, jobs, tick)
 
     at(.95, "finish", "Putting the game's folder together")
-    src = os.path.join(W, "app0_patched"); dst = os.path.join(out, TITLE); part = dst + ".part"
+    src = os.path.join(W, "app0_patched"); dst = os.path.join(out, TITLE if ANDROID else READY); part = dst + ".part"
     shutil.rmtree(part, ignore_errors=True); os.makedirs(out, exist_ok=True)
     if ANDROID: os.rename(src, part)   # (it goes to the app's own files: no second copy)
     else: shutil.copytree(src, part, ignore=shutil.ignore_patterns("._*", ".DS_Store"))
@@ -248,16 +249,19 @@ def main():
     folder = os.path.abspath(os.path.expanduser(a.folder.strip('"')))
     if not os.path.isdir(folder): raise Problem(f"No such folder: {folder}")
     if sys.version_info < (3, 11): raise Problem("Python 3.11 or newer is needed: get it from https://www.python.org/downloads/")
-    out = os.path.abspath(os.path.expanduser(a.out)) if a.out else os.path.join(folder, "LittleBigPlanet for the Thor")
+    out = os.path.abspath(os.path.expanduser(a.out)) if a.out else folder
     t = time.time(); dst = convert(folder, out, os.path.abspath(a.work or os.path.join(ROOT, "work")), a.check)
     if dst and not ANDROID: print(f"""
 Done in {(time.time() - t) / 60:.0f} minutes: {dst}
 
-  1. Copy this {TITLE} folder into the Thor's Download folder.
+  1. Copy this "{READY}" folder into the Thor's Download folder.
   2. Install LittleBigPlanet.apk on the Thor (from the releases page).
   3. Open the game there and choose that folder.
 
 The folder holds your game: keep it to yourself. The converter's own "work" folder can be deleted.""")
+    if dst and not ANDROID and sys.stdout.isatty():   # (shown to the player)
+        try: subprocess.run(["explorer", "/select,", dst] if WIN else ["open", "-R", dst])
+        except OSError: pass
 
 
 if __name__ == "__main__":
