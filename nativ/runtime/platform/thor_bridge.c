@@ -11,6 +11,7 @@ void gfx_gpu_render_scale_request(int n);                             /* (gfx_gp
 int gfx_gpu_render_scale_wanted(void);
 void metrics_osd_set(int level);                                     /* (metrics.c: 0 off, 1 the frame rate, 2 everything) */
 int metrics_osd_level(void);
+void overlay_set_away(int on);                                        /* (overlay.cpp: the app off the screen) */
 int overlay_thor_menu(void);                                         /* (overlay.cpp: Select + Start, how many times so far) */
 void overlay_set_paused(int on);                                      /* (overlay.cpp: the game held, its clock too) */
 
@@ -49,6 +50,7 @@ JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setFps(JNIEnv *env,
 	(void)env; (void)cls; metrics_osd_set(on ? 1 : 0); settings_set_int("osd", on ? 1 : 0); settings_save();
 }
 JNIEXPORT jboolean JNICALL Java_org_projectnativ_thor_ThorBridge_fps(JNIEnv *env, jclass cls) { (void)env; (void)cls; return metrics_osd_level() > 0; }
+JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setAway(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; overlay_set_away(on); }
 JNIEXPORT jint JNICALL Java_org_projectnativ_thor_ThorBridge_menu(JNIEnv *env, jclass cls) { (void)env; (void)cls; return overlay_thor_menu(); }
 /* the drawer open: the game holds still, as the desktop's menu does */
 JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setPaused(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; overlay_set_paused(on); }

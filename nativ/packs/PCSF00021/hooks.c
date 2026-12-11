@@ -3,8 +3,13 @@
  * are the 1.22 update's (pack.toml's HOOKS and IHOOKS for that version). */
 #include "hooks.h"
 
+#ifdef RECOMP_GAMEPACK   /* (the game's code is a library of its own: by address) */
+#define GAME_FN(a) static void fn_##a(Cpu *c) { GuestFn f = recomp_lookup(0x##a##u); if (f) f(c); }
+GAME_FN(813f1202) GAME_FN(81075f8a)
+#else
 void fn_813f1202(Cpu *c);   /* the cutscene camera's own cancel, what its skip button calls (r0 the camera manager) */
 void fn_81075f8a(Cpu *c);   /* a cutscene level's "skip" (it asks first whether one is playing) */
+#endif
 
 static int skip_on(void) { return settings_int("thor_skip", 0); }
 /* a guest function from inside a hook: the caller's registers come back as they were */

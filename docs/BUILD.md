@@ -1,18 +1,42 @@
 # Building it yourself
 
-The converter ([converter/convert.py](../converter/convert.py)) is the build: it gets [Nativ](https://github.com/TheLostPantheon/nativ)
-at [patches/BASE_COMMIT](../patches/BASE_COMMIT), applies [patches/nativ-thor.patch](../patches/nativ-thor.patch), copies
-[nativ/](../nativ) over it, and runs Nativ's own stages on the player's files.
+Two things are made: the app, which has nothing of the game, and the converter, which makes the game's folder from the
+player's files. Both come from [Nativ](https://github.com/TheLostPantheon/nativ) at [patches/BASE_COMMIT](../patches/BASE_COMMIT),
+with [patches/nativ-thor.patch](../patches/nativ-thor.patch) applied and [nativ/](../nativ) copied over it:
 
 ```sh
-python3.12 converter/convert.py <folder with your files> --out <folder>
+git clone https://github.com/TheLostPantheon/nativ work/nativ && cd work/nativ
+git checkout $(cat ../../patches/BASE_COMMIT) && git apply ../../patches/nativ-thor.patch && cp -R ../../nativ/ .
 ```
 
-`--check` only looks whether everything is there. Its working files are in `work/`.
+## The app
+
+With `ANDROID_HOME`, `ANDROID_NDK_HOME` (27.2), `JAVA_HOME` (21) and the kit (below) set, from `work/nativ`:
+
+```sh
+export TARGET=android GAMEPACK=1 RECOMP_PACK_SOURCES=$PWD/packs/PCSF00021/hooks.c
+export RECOMP_RUN_ENV="RECOMP_DRM_OWNED_ONLY=1 RECOMP_GAME_LANGUAGES=english_us,french,german,italian,spanish,portuguese_pt,dutch,russian,polish,swedish,danish,norwegian,finnish"
+python3.12 runtime/build.py /tmp/host /tmp/libmain          # /tmp/libmain.so: the runtime alone (runtime/core/gamepack.c)
+python3.12 ../../converter/make_kit.py tools . /tmp/tools
+python3.12 ../../converter/make_kit.py android /tmp/tools PYTHON ZIG LIBCAPSTONE.so /tmp/extra
+HOST_SO=/tmp/libmain.so EXTRA=/tmp/extra ICON=../../docs/images/icon-256.png python3.12 android/make-apk.py PCSF00021
+```
+
+`PYTHON` is the `prefix` folder of [python.org's Python 3.14 for Android](https://www.python.org/downloads/android/); `ZIG`
+the `ziglang` folder of the `ziglang` 0.17.1 wheel for aarch64 Linux; `LIBCAPSTONE.so` capstone 5.0.9 (its source package),
+built with the NDK's CMake toolchain. `make-apk.py` reads where the game starts from a converted copy's
+`analysis/eboot.data.json` (`ENTRY_JSON`).
+
+## The converter
+
+[converter/convert.py](../converter/convert.py) runs Nativ's own stages on the player's files, then compiles the result with
+[zig](https://ziglang.org)'s clang: the same on Windows, on a Mac and on the Thor. `make_kit.py mac TOOLS OUT.zip` and
+`make_kit.py windows TOOLS WHEELS OUT.zip` make the downloads.
 
 ## The kit
 
-`kit/` has three libraries for Android (in the converter's download, not in the repository). To build them, with
+`kit/` has three libraries for Android (not in the repository; `ATIV_ANDROID_TOOLCHAIN`, `ATIV_ANDROID_FFMPEG` and
+`ATIV_ANDROID_SPIRV_OPT` name them). To build them, with
 `ANDROID_NDK_HOME` set, run from `work/nativ`:
 
 ```sh

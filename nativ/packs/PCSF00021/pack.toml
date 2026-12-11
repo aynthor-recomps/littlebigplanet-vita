@@ -4,6 +4,8 @@ TIER = "experimental"
 # the European version's own, in text and in voice (gamedata/audio/<language>/vita_voice_lang.fsb)
 LANGUAGES = "english_us french german italian spanish portuguese_pt dutch russian polish swedish danish norwegian finnish"
 REGION = "EU"
+# small files to compile: the Thor itself does it (Convert.java), a few at a time in 8 GB
+SPLIT = "64"
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libscemp4"
 # RECOMP_DRM_OWNED_ONLY=1: sceAppUtilDrmOpen fails for add-ons that are not installed. Told every add-on was owned, the
 # game went to open 95 LBPDLC packs' .edat files at boot (runtime/core/apputil.c).

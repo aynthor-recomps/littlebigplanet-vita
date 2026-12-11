@@ -23,11 +23,13 @@
 
 ## Download
 
-| Where | Converter | It makes |
-|:--|:--|:--|
-| **Mac** (Apple silicon) | [LittleBigPlanet-Converter.zip](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter.zip) | The `.apk` for the Thor |
+| You have | Download |
+|:--|:--|
+| **Only the Thor** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk). It converts your game by itself |
+| **The Thor and a Windows PC** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk) and [the Windows converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip) |
+| **The Thor and a Mac** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk) and [the Mac converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-macOS.zip) |
 
-You need your own copy of the game, **European version** (PCSF00021), with its **1.22 update**. The converter makes the game from it, on your own computer. **No game files are included**, and there is no ready-made `.apk`: it would hold the game's code.
+You need your own copy of the game, **European version** (PCSF00021), with its **1.22 update**. **No game files are included**: the `.apk` has nothing of the game, and asks for your copy when it opens.
 
 ## What's better than an emulator
 
@@ -53,7 +55,7 @@ Tested on the first levels so far. The first visit to a level can have short pau
 
 ## How to install
 
-**1. Put your files in one folder:**
+**First, put your four files in one folder:**
 
 | File | What it is |
 |:--|:--|
@@ -62,24 +64,35 @@ Tested on the first levels so far. The first visit to a level can have short pau
 | `work.bin` or `.rif` | Your copy's licence, from your own Vita |
 | `PSVUPDAT.PUP` | The Vita's system software, from PlayStation's site (3.74) |
 
-**2. Prepare the Mac** (once), with [Homebrew](https://brew.sh). The second line asks you to accept Google's licence:
+### Only on the Thor (Android)
 
-```sh
-brew install python@3.12 openjdk@21 && brew install --cask android-commandlinetools
-```
+1. Copy that folder into the Thor's **Download** folder.
+2. Install **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** and open it.
+3. Tap **Choose folder** and pick yours. It converts the game, once: about 25 minutes on a Thor Pro. Keep it open, charging, with 10 GB free.
+4. Tap **Play**. The folder in Download can be deleted.
 
-```sh
-sdkmanager "ndk;27.2.12479018" "build-tools;35.0.0" "platforms;android-35"
-```
+### With a Windows PC
 
-**3. Convert:** unzip, open **converter**, double-click **LittleBigPlanet Converter** and choose your folder. It takes 15 to 40 minutes and 20 GB of free space.
+1. Download **[the Windows converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip)** and unzip all of it. Nothing to install.
+2. Open its **converter** folder, double-click **LittleBigPlanet Converter.bat** and choose the folder with your files. It takes 10 to 30 minutes, 7 GB free.
+3. Copy the `PCSF00021` folder it makes into the Thor's **Download** folder (USB cable).
+4. On the Thor, install **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)**, open it and pick the `PCSF00021` folder.
 
-**4. On the Thor:** install `LittleBigPlanet.apk`, copy the `PCSF00021` folder into **Download**, open the game and pick that folder. Once it is copied in, you can delete it from Download.
+### With a Mac
+
+The same, with **[the Mac converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-macOS.zip)** and **LittleBigPlanet Converter.command**. It needs Python: `brew install python@3.12` ([Homebrew](https://brew.sh)).
 
 <details>
-<summary>My Mac blocks the converter</summary>
+<summary>Windows or the Mac blocks the converter</summary>
 
-It has no paid certificate: System Settings → Privacy & Security → **Open Anyway**.
+It has no paid certificate. Windows: **More info** → **Run anyway**. Mac: System Settings → Privacy & Security → **Open Anyway**.
+
+</details>
+
+<details>
+<summary>Android won't install the .apk over an older version</summary>
+
+Versions 1.0 and 1.1 were made on your own computer, with another signature: uninstall the old one first. Its saves go with it. From 1.2 on, updates install over.
 
 </details>
 

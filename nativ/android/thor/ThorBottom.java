@@ -42,9 +42,13 @@ public final class ThorBottom implements DisplayManager.DisplayListener {
         return null;
     }
 
+    /* the app off the screen (Home, sleep): the lower screen goes back to the system */
+    private boolean away;
+    public void away(boolean on) { away = on; if (on) { hide(); if (ThorBridge.ready()) ThorBridge.setPaused(false); /* (a drawer left open goes with it) */ } else show(); }
+
     private void show() {
         Display d = second();
-        if (d == null) { hide(); return; }
+        if (d == null || away) { hide(); return; }
         if (shown != null && shown.getDisplay().getDisplayId() == d.getDisplayId()) return;
         hide();
         try {

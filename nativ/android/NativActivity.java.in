@@ -77,6 +77,20 @@ public class NativActivity extends SDLActivity {
     }
     private org.projectnativ.thor.ThorBottom thor;
 
+    /* off the screen (Home, sleep): the game holds still, and the lower screen goes back to the system */
+    @Override
+    protected void onStart() {
+        super.onStart();
+        org.projectnativ.thor.ThorBridge.away(false);
+        if (thor != null) thor.away(false);
+    }
+    @Override
+    protected void onStop() {
+        org.projectnativ.thor.ThorBridge.away(true);
+        if (thor != null) thor.away(true);
+        super.onStop();
+    }
+
     @Override
     protected void onDestroy() {
         if (thor != null) thor.stop();
@@ -155,6 +169,7 @@ public class NativActivity extends SDLActivity {
         return d;
     }
 
+    private boolean assetExists(String name) { try (InputStream in = getAssets().open(name)) { return true; } catch (java.io.IOException e) { return false; } }
     private boolean copyAsset(String name, File dst) {
         if (dst.isFile() && dst.length() > 0) return true;
         try (InputStream in = getAssets().open(name); OutputStream out = new FileOutputStream(dst)) {
@@ -197,14 +212,19 @@ public class NativActivity extends SDLActivity {
     @Override
     protected String[] getArguments() {
         redirectStdio();
-        File images = images();
-        copyAsset("images/" + BASE + ".img", new File(images, BASE + ".img"));
+        /* the game's code and memory images: the converter's, from the player's own copy, in the game's folder (code/);
+         * or, in a build made from a copy of it, inside the app */
+        File code = new File(getFilesDir(), "fs/app0/code");
+        boolean pack = new File(code, "libgame.so").isFile() && !assetExists("images/" + BASE + ".img");
+        if (pack) put("RECOMP_GAME_PACK", new File(code, "libgame.so").getAbsolutePath());
+        File images = pack ? code : images();
+        if (!pack) copyAsset("images/" + BASE + ".img", new File(images, BASE + ".img"));
 
         StringBuilder mods = new StringBuilder();
         for (String m : MODULES) {
             String f = "mod_" + m + ".img";
             File dst = new File(images, f);
-            if (copyAsset("images/" + f, dst)) {
+            if (pack ? dst.isFile() : copyAsset("images/" + f, dst)) {
                 if (mods.length() > 0) mods.append(',');
                 mods.append(dst.getAbsolutePath());
             }

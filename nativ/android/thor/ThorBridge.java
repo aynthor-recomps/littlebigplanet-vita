@@ -15,6 +15,8 @@ public final class ThorBridge {
     public static native int renderScale();
     public static native void setFps(boolean on);
     public static native boolean fps();
+    public static native void setAway(boolean on);   /* the app is off the screen */
+    public static void away(boolean on) { if (ready()) setAway(on); }
     public static native int menu();   /* how many times Select + Start asked for the settings */
     public static native void setPaused(boolean on);
 

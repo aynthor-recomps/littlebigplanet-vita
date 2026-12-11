@@ -78,12 +78,15 @@ def main():
     mods = c["MODULES"].split()
     name = c["NAME"]
 
-    entry_path = os.path.join(W, "analysis", "eboot.data.json")
+    entry_path = os.environ.get("ENTRY_JSON") or os.path.join(W, "analysis", "eboot.data.json")
     if not os.path.isfile(entry_path):
         die(f"{title}: no analysis: ./vitarecomp analyze {title}")
     entry = json.load(open(entry_path))["functions"]["module_start"] & ~1
 
-    exe = os.path.join(W, "recomp", base + "_host.so")
+    # GAMEPACK=1: the app alone, with nothing of a game's copy in it (its code, memory images, files' list and icon): it plays
+    # the game folder the converter makes (runtime/core/gamepack.c). HOST_SO: its libmain.so; ICON: its icon, ours.
+    alone = os.environ.get("GAMEPACK") == "1"
+    exe = os.environ["HOST_SO"] if alone else os.path.join(W, "recomp", base + "_host.so")
     if not os.path.isfile(exe):
         die(f"{title}: no Android build: TARGET=android ./vitarecomp build {title}\n  (expected {exe})")
 
@@ -119,8 +122,8 @@ def main():
         os.makedirs(d, exist_ok=True)
 
     # assets: the memory images (the game's and the Sony modules') and the pack's shader recipes, if it has any
-    shutil.copyfile(os.path.join(W, "recomp", base + ".img"), os.path.join(assets, base + ".img"))
-    for m in mods:
+    if not alone: shutil.copyfile(os.path.join(W, "recomp", base + ".img"), os.path.join(assets, base + ".img"))
+    for m in [] if alone else mods:
         p = os.path.join(W, "recomp", m + ".img")
         if not os.path.isfile(p):
             die(f"{title}: no module image {p}: run ./vitarecomp recompile {title}")
@@ -130,7 +133,9 @@ def main():
     # or a cut-short one, is refused at import instead of breaking in play (android/thor/ImportActivity.java)
     gsrc = os.path.join(W, "app0_patched") if os.path.isdir(os.path.join(W, "app0_patched")) else os.path.join(W, "app0")
     with open(os.path.join(bd, "assets", "game_files.txt"), "w", encoding="utf-8", newline="\n") as gf:
-        for root, _, files in sorted(os.walk(gsrc)):
+        if alone: gf.write("pack\n")   # (the list comes with the game's folder: code/files.txt)
+        else:
+         for root, _, files in sorted(os.walk(gsrc)):
             for f in sorted(files):
                 if f.startswith("._") or f == ".DS_Store": continue
                 p_ = os.path.join(root, f)
@@ -140,7 +145,7 @@ def main():
     if has_shaders:
         shutil.copyfile(shaders, os.path.join(bd, "assets", "shaders.txt"))
     spv = os.path.join(ROOT, "android", "build", f"spv-{title}.pack")   # the optimized shaders (spv-pack.py), when there are some
-    if os.path.isfile(spv):
+    if os.path.isfile(spv) and not alone:
         shutil.copyfile(spv, os.path.join(bd, "assets", "spv.pack"))
 
     # native libraries: the game, SDL3, and the C++ runtime ImGui and the overlay use
@@ -150,9 +155,23 @@ def main():
     if os.path.isfile(cxx):
         shutil.copyfile(cxx, os.path.join(libs, "libc++_shared.so"))
 
+    # EXTRA: a folder with what else goes in (lib/: programs Android runs from there, so unpacked at install; assets/) --
+    # the converter's Python, compiler and kit (docs/BUILD.md)
+    extra = os.environ.get("EXTRA")
+    if extra:
+        for f in sorted(os.listdir(os.path.join(extra, "lib"))): shutil.copyfile(os.path.join(extra, "lib", f), os.path.join(libs, f))
+        shutil.copytree(os.path.join(extra, "assets"), os.path.join(bd, "assets"), dirs_exist_ok=True)
+    icon = os.environ.get("ICON"); res = []
+    if icon:
+        os.makedirs(os.path.join(bd, "res", "drawable-nodpi")); shutil.copyfile(icon, os.path.join(bd, "res", "drawable-nodpi", "icon.png"))
+        res = [os.path.join(bd, "res.zip")]; run([os.path.join(bt, "aapt2"), "compile", "--dir", os.path.join(bd, "res"), "-o", res[0]])
+    vname = os.environ.get("VERSION_NAME", "1.0"); vcode = os.environ.get("VERSION_CODE", "1")
+
     # manifest and activity
     man = open(os.path.join(HERE, "AndroidManifest.xml.in")).read()
-    man = man.replace("@PKG@", pkg).replace("@NAME@", escape(name))
+    man = man.replace("@PKG@", pkg).replace("@NAME@", escape(name)).replace('android:versionCode="1"', f'android:versionCode="{vcode}"').replace('android:versionName="1.0"', f'android:versionName="{vname}"')
+    if extra: man = man.replace('android:extractNativeLibs="false"', 'android:extractNativeLibs="true"')
+    if icon: man = man.replace('android:hasCode="true"', 'android:icon="@drawable/icon"\n        android:hasCode="true"', 1)
     if os.environ.get("DEBUGGABLE") == "1":   # a test build: adb shell run-as works (the game data copied into the app's own files)
         man = man.replace('android:hasCode="true"', 'android:hasCode="true"\n        android:debuggable="true"', 1)
     open(os.path.join(bd, "AndroidManifest.xml"), "w").write(man)
@@ -178,11 +197,11 @@ def main():
     apk = os.path.join(bd, "unsigned.apk")
     run([os.path.join(bt, "aapt2"), "link", "-o", apk, "-I", android_jar,
          "--manifest", os.path.join(bd, "AndroidManifest.xml"), "-A", os.path.join(bd, "assets"),
-         "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "1", "--version-name", "1.0"])
+         "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", vcode, "--version-name", vname, "-0", "zip"] + res)
     with zipfile.ZipFile(apk, "a", zipfile.ZIP_STORED) as z:
         z.write(os.path.join(bd, "classes.dex"), "classes.dex")
         for f in sorted(os.listdir(libs)):
-            z.write(os.path.join(libs, f), "lib/arm64-v8a/" + f)
+            z.write(os.path.join(libs, f), "lib/arm64-v8a/" + f, zipfile.ZIP_DEFLATED if extra else zipfile.ZIP_STORED)
 
     aligned = os.path.join(bd, "aligned.apk")
     run([os.path.join(bt, "zipalign"), "-P", "16", "-f", "4", apk, aligned])

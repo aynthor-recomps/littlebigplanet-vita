@@ -1,0 +1,30 @@
+# The release's Windows converter, on a Windows without anything else: does it start, say what is missing, get the
+# decrypter and compile for the Thor? (None of the game's is here, so it goes no further.)
+name: Windows converter
+on:
+  workflow_dispatch:
+    inputs: { tag: { description: The release, required: true } }
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - name: Download and unzip
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download "${{ inputs.tag }}" -p '*Windows.zip' -R "${{ github.repository }}" && 7z x -bso0 *.zip
+      - name: Start it as a player does
+        shell: cmd
+        run: |
+          cd "LittleBigPlanet Converter\converter"
+          mkdir "%TEMP%\my files"
+          echo.| call "LittleBigPlanet Converter.bat" "%TEMP%\my files" > out.txt 2>&1
+          type out.txt
+          findstr /C:"MISSING: the game" out.txt || exit /b 1
+      - name: Its tools
+        shell: cmd
+        run: |
+          cd "LittleBigPlanet Converter"
+          python\python.exe -X utf8 -c "import sys, os, struct; sys.path.insert(0, 'converter'); import convert as c; r = os.path.abspath('t'); os.makedirs(r); open(r + '\\game.c', 'w').write('#include \"rt.h\"\nGuestFn recomp_lookup(uint32_t a) { return 0; }\nconst char *recomp_import_name(uint32_t a) { return 0; }\nvoid recomp_x(Cpu *c) { WR32(c->r[0], RD32(c->r[1])); recomp_call_external(c, 4); }\n'); z, l = c.zig(sys.executable); c.build(r, r + '\\obj', r + '\\libgame.so', z, l, 2, print); print(c.memory(), os.path.getsize(r + '\\libgame.so'))" || exit /b 1
+          set PYTHONPATH=tools\decrypt
+          python\python.exe -X utf8 -m vitadecrypt.pkg --selftest || exit /b 1
+          python\python.exe -X utf8 -m vitadecrypt.pfs || exit /b 1

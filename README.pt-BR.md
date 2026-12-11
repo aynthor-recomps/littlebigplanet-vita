@@ -23,11 +23,13 @@
 
 ## Baixar
 
-| Onde | Conversor | O que ele faz |
-|:--|:--|:--|
-| **Mac** (chip Apple) | [LittleBigPlanet-Converter.zip](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter.zip) | O `.apk` para o Thor |
+| Você tem | Baixe |
+|:--|:--|
+| **Só o Thor** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk). Ele mesmo converte o seu jogo |
+| **O Thor e um PC com Windows** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk) e [o conversor para Windows](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip) |
+| **O Thor e um Mac** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk) e [o conversor para Mac](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-macOS.zip) |
 
-Você precisa da sua própria cópia do jogo, **versão europeia** (PCSF00021), com a **atualização 1.22**. O conversor faz o jogo a partir dela, no seu computador. **Nenhum arquivo do jogo vem junto**, e não há `.apk` pronto: ele teria o código do jogo.
+Você precisa da sua própria cópia do jogo, **versão europeia** (PCSF00021), com a **atualização 1.22**. **Nenhum arquivo do jogo vem junto**: o `.apk` não tem nada do jogo e pede a sua cópia quando abre.
 
 ## O que é melhor que num emulador
 
@@ -53,7 +55,7 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 
 ## Como instalar
 
-**1. Ponha seus arquivos numa pasta só:**
+**Primeiro, ponha os seus quatro arquivos numa pasta só:**
 
 | Arquivo | O que é |
 |:--|:--|
@@ -62,24 +64,35 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 | `work.bin` ou `.rif` | A licença da sua cópia, do seu próprio Vita |
 | `PSVUPDAT.PUP` | O sistema do Vita, do site do PlayStation (3.74) |
 
-**2. Prepare o Mac** (uma vez), com o [Homebrew](https://brew.sh). A segunda linha pede para você aceitar a licença do Google:
+### Só com o Thor (Android)
 
-```sh
-brew install python@3.12 openjdk@21 && brew install --cask android-commandlinetools
-```
+1. Copie essa pasta para dentro da pasta **Download** do Thor.
+2. Instale o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)** e abra.
+3. Toque em **Escolher pasta** e escolha a sua. Ele converte o jogo, uma vez só: uns 25 minutos num Thor Pro. Deixe aberto, carregando, com 10 GB livres.
+4. Toque em **Jogar**. A pasta no Download pode ser apagada.
 
-```sh
-sdkmanager "ndk;27.2.12479018" "build-tools;35.0.0" "platforms;android-35"
-```
+### Com um PC com Windows
 
-**3. Converta:** descompacte, abra a pasta **converter**, dê dois cliques em **LittleBigPlanet Converter** e escolha a sua pasta. Leva de 15 a 40 minutos e 20 GB livres.
+1. Baixe **[o conversor para Windows](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip)** e descompacte tudo. Não precisa instalar nada.
+2. Abra a pasta **converter**, dê dois cliques em **LittleBigPlanet Converter.bat** e escolha a pasta com os seus arquivos. Leva de 10 a 30 minutos, 7 GB livres.
+3. Copie a pasta `PCSF00021` que ele faz para a pasta **Download** do Thor (cabo USB).
+4. No Thor, instale o **[LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk)**, abra e escolha a pasta `PCSF00021`.
 
-**4. No Thor:** instale o `LittleBigPlanet.apk`, copie a pasta `PCSF00021` para **Download**, abra o jogo e escolha essa pasta. Depois de copiada, pode apagá-la do Download.
+### Com um Mac
+
+Igual, com **[o conversor para Mac](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-macOS.zip)** e o **LittleBigPlanet Converter.command**. Ele precisa do Python: `brew install python@3.12` ([Homebrew](https://brew.sh)).
 
 <details>
-<summary>Meu Mac bloqueia o conversor</summary>
+<summary>O Windows ou o Mac bloqueia o conversor</summary>
 
-Ele não tem certificado pago: Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**.
+Ele não tem certificado pago. Windows: **Mais informações** → **Executar assim mesmo**. Mac: Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**.
+
+</details>
+
+<details>
+<summary>O Android não instala o .apk por cima de uma versão antiga</summary>
+
+As versões 1.0 e 1.1 eram feitas no seu próprio computador, com outra assinatura: desinstale a antiga antes. Os saves dela vão junto. Da 1.2 em diante, as atualizações instalam por cima.
 
 </details>
 
