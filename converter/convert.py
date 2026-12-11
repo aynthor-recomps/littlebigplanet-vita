@@ -73,8 +73,11 @@ def decrypter():
         if not os.path.isfile(raw):   # (on the Thor the app has got them)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             try:
-                with urllib.request.urlopen(meta["url"] + f["path"], timeout=60) as r, open(raw, "wb") as o: o.write(r.read())
-            except OSError as e: raise Problem(f"The decrypter could not be downloaded ({e}): this needs the internet, once.", "net")
+                with urllib.request.urlopen(meta["url"] + f["path"], timeout=60) as r: got = r.read()
+                with open(raw, "wb") as o: o.write(got)
+            except OSError as e:   # (python.org's Python has no certificates on a Mac until they're installed: the Mac's own curl does)
+                if sys.platform == "darwin" and not subprocess.run(["/usr/bin/curl", "-sfL", "-m", "60", "-o", raw, meta["url"] + f["path"]]).returncode: pass
+                else: raise Problem(f"The decrypter could not be downloaded ({e}): this needs the internet, once.", "net")
         data = open(raw, "rb").read()
         if hashlib.sha256(data).hexdigest() != f["sha256"]: os.remove(raw); raise Problem("The decrypter did not download right: run this again.", "net")
         lines = data.decode().splitlines(True)
@@ -244,7 +247,7 @@ def main():
     a = a.parse_args()
     folder = os.path.abspath(os.path.expanduser(a.folder.strip('"')))
     if not os.path.isdir(folder): raise Problem(f"No such folder: {folder}")
-    if sys.version_info < (3, 11): raise Problem("Python 3.11 or newer is needed:\n  brew install python@3.12")
+    if sys.version_info < (3, 11): raise Problem("Python 3.11 or newer is needed: get it from https://www.python.org/downloads/")
     out = os.path.abspath(os.path.expanduser(a.out)) if a.out else os.path.join(folder, "LittleBigPlanet for the Thor")
     t = time.time(); dst = convert(folder, out, os.path.abspath(a.work or os.path.join(ROOT, "work")), a.check)
     if dst and not ANDROID: print(f"""
