@@ -178,21 +178,23 @@ index bed2cc7..24db329 100644
   * overflow to infinity; a NaN becomes the default NaN either way (the console runs FPSCR.DN = 1,
   * and NEON always does: insnsweep.py found the payload carried through) */
 diff --git a/runtime/audio/ngs.c b/runtime/audio/ngs.c
-index 38ca1d6..aeff314 100644
+index 38ca1d6..a15360e 100644
 --- a/runtime/audio/ngs.c
 +++ b/runtime/audio/ngs.c
-@@ -14,6 +14,10 @@
+@@ -14,6 +14,12 @@
  #endif
  #include <math.h>
  #include <pthread.h>
++#include <unistd.h>
 +#ifdef __ANDROID__
 +#include <sys/resource.h>
-+#include <unistd.h>
++#else
++#define gettid() 0
 +#endif
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -434,12 +438,14 @@ static int vo_log_on(void) { return vo_log_level() != 0; }
+@@ -434,12 +440,14 @@ static int vo_log_on(void) { return vo_log_level() != 0; }
  static void vo_chain(char *out, size_t n) {
  	out[0] = 0;
  #ifndef _WIN32
@@ -207,7 +209,12 @@ index 38ca1d6..aeff314 100644
  }
  /* for a pack's hooks (Killzone's kz_strm_api): the game's call chain as the "vo:" lines give it */
  void ngs_chain(char *out, size_t n) { vo_chain(out, n); }
-@@ -1117,6 +1123,9 @@ static void h_system_update(Cpu *c) {
+@@ -1113,13 +1121,17 @@ static void master_limit(Voice *v, float *acc, uint32_t gn) {
+ 	v->lim_red = 1 - g;
+ }
+ 
++unsigned ngs_mixes; int ngs_mix_tid;   /* granules mixed so far (window.c's audio pacing), and by which thread */
+ static void h_system_update(Cpu *c) {
  	/* the mixing is the DSP's work on the hardware, not the calling thread's: under the scheduler
  	 * (RECOMP_SCHED=vita) the thread gives its run slot up for it, and takes one back before the
  	 * guest callbacks below */
@@ -216,7 +223,19 @@ index 38ca1d6..aeff314 100644
 +#endif
  	int b = sched_block_begin();
  	pthread_mutex_lock(&lock);
- 	dump_setup(); updates++;
+-	dump_setup(); updates++;
++	dump_setup(); updates++; ngs_mix_tid = (int)gettid();
+ 	static float tmp[2 * 4096];
+ 	uint32_t gn = granularity > 4096 ? 4096 : granularity;
+ 	for (int i = 0; i < nvoices; i++) if (voices[i].acc) memset(voices[i].acc, 0, sizeof(float) * 2 * gn);
+@@ -1233,6 +1245,7 @@ static void h_system_update(Cpu *c) {
+ 			v->mix[k] = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
+ 		}
+ 	}
++	__atomic_add_fetch(&ngs_mixes, 1, __ATOMIC_RELEASE);
+ 	Due now[256]; int n = ndue;
+ 	memcpy(now, due, sizeof(Due) * (size_t)n); ndue = 0;
+ 	pthread_mutex_unlock(&lock);
 diff --git a/runtime/build.py b/runtime/build.py
 index aa2039a..1634782 100644
 --- a/runtime/build.py
@@ -537,7 +556,7 @@ index eecb588..268c57e 100644
  		pthread_mutex_lock(&ws_m); if (ws_n < WS_MAX) ws_threads[ws_n++] = t; pthread_mutex_unlock(&ws_m);
  		ws_me = t;
 diff --git a/runtime/gfx/display.c b/runtime/gfx/display.c
-index 0b73988..0c203f7 100644
+index 0b73988..d107470 100644
 --- a/runtime/gfx/display.c
 +++ b/runtime/gfx/display.c
 @@ -716,6 +716,9 @@ static int play_motion(float a[3], float g[3], float q[4]) {   /* the latest rec
@@ -558,6 +577,46 @@ index 0b73988..0c203f7 100644
  		WR32(p + 8, b);
  		WR8(p + 12, st[0]); WR8(p + 13, st[1]); WR8(p + 14, st[2]); WR8(p + 15, st[3]);
  		/* RECOMP_INPUT="from-to:mask,...": buttons held over frame ranges (hex Vita masks: 4000
+@@ -981,6 +985,31 @@ static void basic_update(const float a[3]) {
+  * vectors' length jump 1 -> 0 -> 1, twice in a row: its "shake" gesture, which can dismiss a touch prompt
+  * (the machete minigame's, 2026-10-12) */
+ static void ms_put_f(uint8_t *b, uint32_t off, float v) { memcpy(b + off, &v, 4); }
++/* LittleBigPlanet's reading of it (the function at 0x8102b818, run here against known poses): its world has y up, so a Vita
++ * held up facing the player is the identity, and the matrix is kept by columns. With the z-up world and the rows of
++ * h_motion_state its angles came out backwards and mixed with the way the player faces. The quaternion here is the tilt
++ * alone, the shortest turn from upright: no heading, so none of it drifts into the game. "Lying flat" (basic orientation z),
++ * which the game measures another way, is said only when it truly is, not for as long as it once was. */
++extern int window_thor(void);
++static void thor_motion_state(uint8_t *b) {
++	float a[3], g[3], q[4], up[3] = {0, 1, 0}, t[4] = {0, 0, 0, 1}, m[16], bo[3] = {0, 0, 0};
++	if (!motion_now(a, g, q)) { a[0] = a[2] = g[0] = g[1] = g[2] = 0; a[1] = -1; }
++	else {   /* up, in the device's axes (q: device -> z-up world) */
++		up[0] = 2 * (q[0] * q[2] - q[3] * q[1]); up[1] = 2 * (q[1] * q[2] + q[3] * q[0]); up[2] = 1 - 2 * (q[0] * q[0] + q[1] * q[1]);
++	}
++	if (up[1] > -0.9995f) {   /* up -> (0, 1, 0): axis up x y = (-up z, 0, up x) */
++		t[0] = -up[2]; t[1] = 0; t[2] = up[0]; t[3] = 1 + up[1];
++		const float n = sqrtf(t[0] * t[0] + t[2] * t[2] + t[3] * t[3]); for (int i = 0; i < 4; i++) t[i] /= n;
++	} else { t[2] = 1; t[3] = 0; }   /* upside down: half a turn, as a wheel */
++	float r[16]; motion_matrix(t, r);
++	memset(m, 0, sizeof m); m[15] = 1;
++	for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) m[i * 4 + j] = r[j * 4 + i];
++	int k = 1; if (fabsf(up[2]) > 0.94f) k = 2; else if (fabsf(up[0]) > fabsf(up[1])) k = 0;
++	bo[k] = up[k] < 0 ? -1.0f : 1.0f;
++	for (int i = 0; i < 3; i++) { ms_put_f(b, 4 + 4 * i, a[i]); ms_put_f(b, 16 + 4 * i, g[i]); ms_put_f(b, 188 + 4 * i, bo[i]); }
++	for (int i = 0; i < 4; i++) ms_put_f(b, 40 + 4 * i, t[i]);
++	for (int i = 0; i < 16; i++) { ms_put_f(b, 56 + 4 * i, m[i]); ms_put_f(b, 120 + 4 * i, m[i]); }
++}
+ static void h_motion_state(Cpu *c) {
+ 	if (!motion_on) { RET(0x80360206u); return; }   /* SCE_MOTION_ERROR_NOT_SAMPLING */
+ 	if (!A0) { RET(0x80360200u); return; }   /* SCE_MOTION_ERROR_DATA_INVALID */
+@@ -988,6 +1017,7 @@ static void h_motion_state(Cpu *c) {
+ 	uint8_t b[0xf8]; memset(b, 0, sizeof b);
+ 	uint32_t t32 = (uint32_t)t; memcpy(b, &t32, 4); memcpy(b + 200, &t, 8);
+ 	float a[3], g[3], q[4];
++	if (window_thor()) { thor_motion_state(b); memcpy(G(p), b, sizeof b); RET(0); return; }
+ 	if (!motion_now(a, g, q)) {
+ 		ms_put_f(b, 12, -1.0f);   /* acceleration z */
+ 		ms_put_f(b, 52, 1.0f);    /* quaternion w */
 diff --git a/runtime/gfx/gfx_dispatch.c b/runtime/gfx/gfx_dispatch.c
 index 8226b9c..17610b0 100644
 --- a/runtime/gfx/gfx_dispatch.c
@@ -1720,7 +1779,7 @@ index 064594b..defbdef 100644
  	return io.Fonts->AddFontDefaultVector();
  }
 diff --git a/runtime/ui/window.c b/runtime/ui/window.c
-index 24f7e93..099f841 100644
+index 24f7e93..e4ec31b 100644
 --- a/runtime/ui/window.c
 +++ b/runtime/ui/window.c
 @@ -28,6 +28,10 @@
@@ -1855,10 +1914,16 @@ index 24f7e93..099f841 100644
  	}
  	SDL_PutAudioStreamData(s, buf, (int)bytes);
  	{	uint32_t ms = 0;
-@@ -652,6 +685,24 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
+@@ -652,6 +685,47 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
  	 * a slow machine crackles. The pacing sleep gives the guest thread's run slot up (RECOMP_SCHED). */
  	static int depth = -1;
  	if (depth < 0) { depth = getenv("RECOMP_AUDIO_QUEUE") ? atoi(getenv("RECOMP_AUDIO_QUEUE")) : settings_int("audio_buffers", 1); if (depth < 1) depth = 1; if (depth > 4) depth = 4; }
++	if (getenv("RECOMP_AUDIO_STATS") && achan[dev - 1] == 2) {
++		extern unsigned ngs_mixes; extern int ngs_mix_tid; static unsigned last[8], h[8][5], n[8]; static uint64_t lt[8], mx[8]; const int k = dev - 1;
++		unsigned m = __atomic_load_n(&ngs_mixes, __ATOMIC_ACQUIRE), d = m - last[k]; last[k] = m; h[k][d > 4 ? 4 : d]++;
++		uint64_t t = SDL_GetTicksNS(); if (lt[k] && t - lt[k] > mx[k]) mx[k] = t - lt[k]; lt[k] = t;
++		if (++n[k] % 1000 == 0) { fprintf(stderr, "    audio: port %d grain %u bytes tid %d mix tid %d: mixes between buffers 0:%u 1:%u 2:%u 3:%u 4+:%u, longest gap %.1f ms, queue %d\n", k, bytes, (int)SDL_GetCurrentThreadID(), ngs_mix_tid, h[k][0], h[k][1], h[k][2], h[k][3], h[k][4], mx[k] / 1e6, SDL_GetAudioStreamQueued(s)); memset(h[k], 0, sizeof h[k]); mx[k] = 0; }
++	}
 +	if (window_thor()) {
 +		/* on the Thor: by the clock, a buffer each time one has played, as the console's output gives its interrupts. The
 +		 * sound card takes its samples in lumps, and a game let go in lumps hands over several buffers at once: the thread
@@ -1875,12 +1940,29 @@ index 24f7e93..099f841 100644
 +		if (have > want + 80) off = 0.5f;
 +		next[k] += (uint64_t)((double)bytes / per_ms * 1e6 * (1.0 + off));
 +		if (now < next[k]) { int b = sched_block_begin(); SDL_DelayPrecise(next[k] - now); if (b) sched_block_end(); }
++		/* and not before the game's mixing thread has the next buffer: one for each that goes out, so a lead that has shrunk
++		 * is that thread running late, and the game would send out what isn't finished -- heard as a crackle. The cushion is
++		 * there to be spent on this. (Mixing that has stopped for good: the lead it has is the new measure) */
++		if (bytes == 1024) {
++			extern unsigned ngs_mixes; static unsigned sent[8], seen[8], same[8]; static int lead[8], waits;
++			const uint64_t t0 = SDL_GetTicksNS(); int b = 0, w = 0, cur; sent[k]++;
++			const unsigned mx = __atomic_load_n(&ngs_mixes, __ATOMIC_ACQUIRE); same[k] = mx == seen[k] ? same[k] + 1 : 0; seen[k] = mx;
++			const int mixing = same[k] < 8;   /* (none for the last eight buffers: it isn't late, it isn't running) */
++			while ((cur = (int)(__atomic_load_n(&ngs_mixes, __ATOMIC_ACQUIRE) - sent[k])) < lead[k] - 1 && mixing) {
++				if (!w) { w = 1; waits++; b = sched_block_begin(); }
++				if (SDL_GetTicksNS() - t0 > 45000000ull || (float)SDL_GetAudioStreamQueued(s) < per_ms * 12) { lead[k] = cur; break; }
++				SDL_DelayNS(300000);
++			}
++			if (b) sched_block_end();
++			if (!mixing || cur > lead[k]) lead[k] = cur;
++			if (getenv("RECOMP_AUDIO_STATS") && sent[k] % 2000 == 0) fprintf(stderr, "    audio: waited for the mixing %d times\n", waits), waits = 0;
++		}
 +		return;
 +	}
  	if (SDL_GetAudioStreamQueued(s) > depth * (int)bytes + extra) {
  		int b = sched_block_begin();
  		while (SDL_GetAudioStreamQueued(s) > depth * (int)bytes + extra) SDL_Delay(1);
-@@ -943,7 +994,8 @@ void window_input(uint32_t *b, uint8_t s[4]) {
+@@ -943,7 +1017,8 @@ void window_input(uint32_t *b, uint8_t s[4]) {
  	if (cur_mode && !touchpad_active()) s[0] = s[1] = s[2] = s[3] = 128;
  	if (gesture_wanted()) s[2] = s[3] = 128;   /* a gesture window: the right stick flicks a swipe (window_touch_gesture_hint) */
  	if (twist_wanted() && !kbm_on) s[0] = s[1] = s[2] = s[3] = 128;   /* a twist: the sticks are its fingers (window_touch_twist_hint) */
@@ -1890,7 +1972,7 @@ index 24f7e93..099f841 100644
  }
  /* a PS TV's pad (display.c: the "2" reads of port 1): the handheld's L and R are its L1 and R1, as a PS TV gives them to a
   * game that never asks; the other shoulder pair is its L2 and R2, and the stick clicks are there */
-@@ -984,6 +1036,8 @@ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
+@@ -984,6 +1059,8 @@ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
  }
  static void pad_second(SDL_Gamepad *pad, int k, int dn) {
  	if (display_pstv_active()) { const uint32_t bit = k ? PAD_R2 : PAD_L2; if (dn) buttons |= bit; else buttons &= ~bit; return; }
@@ -1899,7 +1981,7 @@ index 24f7e93..099f841 100644
  	if (k) rb_held = dn; else lb_held = dn;
  	int m = rb_held ? 2 : lb_held ? 1 : 0;
  	if (m != cur_mode) { cur_cross = cur_trig[0] = cur_trig[1] = 0; cur2_on = 0; cur_used_l = cur_used_r = 0; }   /* a cursor touch (and the split) ends with its mode */
-@@ -1106,7 +1160,8 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1106,7 +1183,8 @@ void window_run(void *(*fn)(void *), void *arg) {
  	/* the overlay's own settings (its Display page), read once here the same way render_scale_init
  	 * (gfx_gpu.c) reads "render_scale": the environment doesn't override these two, there being no
  	 * scripted test that cares what the window looks like */
@@ -1909,7 +1991,7 @@ index 24f7e93..099f841 100644
  	  aspect_mode = !strcmp(b, "stretch") ? ASPECT_STRETCH : !strcmp(b, "fill") ? ASPECT_FILL : ASPECT_FIT; }   /* window_set_aspect also saves: read it in directly instead, nothing changed yet */
  	if (settings_int("fullscreen", 0)) SDL_SetWindowFullscreen(win, true);
  	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
-@@ -1144,7 +1199,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1144,7 +1222,7 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) { pad_back = 0; pad_combo_latch = 0; }
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) pad_start = 1;
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) { pad_start = 0; pad_combo_latch = 0; }
@@ -1918,7 +2000,7 @@ index 24f7e93..099f841 100644
  			/* exclusive while open: the menu gets every key/mouse/gamepad event instead of the game
  			 * (which is paused anyway -- display.c) */
  			if (overlay_is_open()) { overlay_process_event(&e); continue; }
-@@ -1203,7 +1258,8 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1203,7 +1281,8 @@ void window_run(void *(*fn)(void *), void *arg) {
  			}
  			if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = 0; __atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost(); gamepad_touch_release(); buttons = 0; for (int i = 0; i < 4; i++) { sticks[i] = 128; pad_raw[i] = 0; } }
  			if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
@@ -1928,7 +2010,7 @@ index 24f7e93..099f841 100644
  				else if (e.gsensor.sensor == SDL_SENSOR_GYRO) motion_feed_gyro(e.gsensor.data, e.gsensor.sensor_timestamp);
  			}
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.value > 16000 || e.gaxis.value < -16000))) {
-@@ -1293,7 +1349,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1293,7 +1372,7 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (on && pstv) { kbm_used(); on = 0; }
  			static int said;
  			if (on != kbm_on) { extern uint64_t display_frames(void); fprintf(stderr, "    input: %s (%s%s, frame %llu)\n", on ? "keyboard and mouse" : "the controller", strcmp(mode, "auto") ? "Play with: " : "", strcmp(mode, "auto") ? mode : kbm_why[0] ? kbm_why : "start", (unsigned long long)display_frames()); }
@@ -1937,7 +2019,7 @@ index 24f7e93..099f841 100644
  			kbm_on = on;
  			int want = (on || (window_raw_look() && !pstv)) && settings_int("mouse_look", 1) && !overlay_is_open() && !overlay_dialog_active() && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
  			/* SDL's own state, not just ours: the system can drop the capture behind our back (a focus change as
-@@ -1345,11 +1401,12 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1345,11 +1424,12 @@ void window_run(void *(*fn)(void *), void *arg) {
  				/* keyboard + mouse, or a pad without a gyro: the virtual pad; a pad with one in hand: its gyro. A change
  				 * mid-section glides (motion.c) and the virtual tilt carries on from the angle the game was reading. */
  				float roll;
@@ -1953,7 +2035,7 @@ index 24f7e93..099f841 100644
  				}
  				tilt += (want - tilt) * (float)(1.0 - exp(-dt / (on ? 0.12 : 0.06)));   /* (out of a section: back to level) */
  				motion_feed_virtual(tilt, SDL_GetTicksNS());   /* (dropped unless the virtual pad is the source) */
-@@ -1424,10 +1481,11 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1424,10 +1504,11 @@ void window_run(void *(*fn)(void *), void *arg) {
  			} else twist_pad = 0;
  			twist_down = twist_pad || twist_drag;
  			static int was, shown;   /* the prompt, the first few valves of a session */
@@ -1966,7 +2048,7 @@ index 24f7e93..099f841 100644
  		{	/* "Compiling shaders": the game waiting on shader or pipeline builds -- one wait past 300 ms, or over 150 ms of the
  			 * last half second in waits (a level's first load: hundreds of ~50 ms ones) -- or a big batch building in the
  			 * background for over a second: a badge instead of an unexplained freeze or pop-in */
-@@ -1634,13 +1692,14 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1634,13 +1715,14 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (cur_mode) { touch_to_point(cur_x[cur_mode - 1], cur_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2; mk[nm].pressed = cur_down; mk[nm].cursor = 1; nm++; }
  			if (cur_mode && cur2_on) { touch_to_point(cur2_x[cur_mode - 1], cur2_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2; mk[nm].pressed = cur_down; mk[nm].cursor = 1; nm++; }
  			for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i]) { touch_to_point(tp_x[i], tp_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = tp_port[i]; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }

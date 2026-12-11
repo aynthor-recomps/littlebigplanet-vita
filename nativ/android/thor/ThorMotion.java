@@ -37,6 +37,7 @@ public final class ThorMotion implements SensorEventListener {
         if (moved) n = 0; else if (n >= 100) { for (int i = 0; i < 3; i++) bias[i] = sum[i] / n; n = 0; }
     }
 
+    private static final float LID_COS = .8192f, LID_SIN = .5736f;   /* (35 degrees) */
     private boolean ready;
     @Override public void onSensorChanged(SensorEvent e) {
         if (!ready && !(ready = ThorBridge.ready())) return;
@@ -48,7 +49,10 @@ public final class ThorMotion implements SensorEventListener {
             case Surface.ROTATION_270: rx = y; ry = -x; break;
             default: rx = x; ry = y;
         }
-        try { ThorBridge.motion(e.sensor.getType() == Sensor.TYPE_GYROSCOPE, rx, ry, z, e.timestamp); } catch (UnsatisfiedLinkError x2) { ready = false; }
+        /* the sensors are in the lower half, and the picture is on the lid, raised from it: what they measure turned to face as
+         * the screen does, so that turning the picture like a wheel is that to the game too */
+        float sy = ry * LID_COS + z * LID_SIN, sz = z * LID_COS - ry * LID_SIN;
+        try { ThorBridge.motion(e.sensor.getType() == Sensor.TYPE_GYROSCOPE, rx, sy, sz, e.timestamp); } catch (UnsatisfiedLinkError x2) { ready = false; }
     }
     @Override public void onAccuracyChanged(Sensor s, int a) {}
 }
