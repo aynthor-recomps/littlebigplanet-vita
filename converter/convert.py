@@ -7,7 +7,7 @@ The folder holds the game (.pkg), its 1.22 update (.pkg), their licence (work.bi
 (PSVUPDAT.PUP). Out comes one folder, "LittleBigPlanet Ready", for the app to open (LittleBigPlanet.apk, the same for everyone: it has
 nothing of the game). Nothing is sent anywhere, and the result is for this player only.
 """
-import argparse, glob, os, shutil, subprocess, sys, time
+import argparse, builtins, glob, os, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -18,6 +18,24 @@ TOOLS = os.environ.get("LBP_TOOLS") or os.path.join(ROOT, "tools")      # Nativ'
 PACKAGES = ("capstone==5.0.9", "pycryptodome==3.24.0", "ziglang==0.17.1")
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libscemp4".split()       # (packs/PCSF00021/pack.toml)
 QUIET = {"creationflags": 0x08000000} if WIN else {}
+
+
+LIVE = not ANDROID and sys.stdout is not None and sys.stdout.isatty(); SAY = threading.Lock()
+def print(*a, **k):
+    """(over the line that moves, below)"""
+    with SAY:
+        if LIVE: builtins.print("\r" + " " * 60 + "\r", end="")
+        builtins.print(*a, **k)
+
+
+SPIN = "|/-" + chr(92)
+def alive():
+    """a line that moves while it works, so nobody takes a long step for a frozen one"""
+    t0 = time.time(); n = 0
+    while LIVE:
+        time.sleep(.25); n += 1; s = int(time.time() - t0)
+        with SAY:
+            if LIVE: builtins.print(f"\r  {SPIN[n % 4]} working... {s // 60}:{s % 60:02d}  (don't close this) ", end="", flush=True)
 
 
 class Problem(Exception):
@@ -243,6 +261,7 @@ def convert(folder, out, work, check=False):
 
 
 def main():
+    global LIVE
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("folder"); a.add_argument("--out"); a.add_argument("--work"); a.add_argument("--check", action="store_true", help="only look whether everything is there")
     a = a.parse_args()
@@ -250,7 +269,10 @@ def main():
     if not os.path.isdir(folder): raise Problem(f"No such folder: {folder}")
     if sys.version_info < (3, 11): raise Problem("Python 3.11 or newer is needed: get it from https://www.python.org/downloads/")
     out = os.path.abspath(os.path.expanduser(a.out)) if a.out else folder
+    if LIVE and not a.check: threading.Thread(target=alive, daemon=True).start()
     t = time.time(); dst = convert(folder, out, os.path.abspath(a.work or os.path.join(ROOT, "work")), a.check)
+    live, LIVE = LIVE, False
+    if live: time.sleep(.3); builtins.print("\r" + " " * 60 + "\r", end="")
     if dst and not ANDROID: print(f"""
 Done in {(time.time() - t) / 60:.0f} minutes: {dst}
 
@@ -268,6 +290,7 @@ if __name__ == "__main__":
     try: main()
     except Problem as e:
         if ANDROID: print(f"problem {e.code} {e.detail}", flush=True); sys.exit(1)
+        LIVE = False; time.sleep(.3)
         sys.exit("\n" + str(e))
     except KeyboardInterrupt: sys.exit("\nStopped.")
     except Exception as e:

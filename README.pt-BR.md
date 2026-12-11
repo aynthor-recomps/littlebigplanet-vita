@@ -158,10 +158,11 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 - 🎮 **Código nativo**: o jogo do Vita traduzido para ARM ([Nativ](https://github.com/TheLostPantheon/nativ)). 30 fps, a taxa do próprio jogo.
 - 🖥️ **O dobro da resolução do Vita** na tela de cima, ocupando ela inteira.
 - 📱 **O painel traseiro é a tela de baixo**, um pedaço de feltro no estilo artesanal do jogo. Ou segure **L2** e toque na tela de cima.
+- 🔄 **Sensor de movimento**: as fases que pedem para inclinar o Vita usam o sensor do Thor. Prefere não girar? Segure **R2** e mexa o **analógico direito**.
 - ⏳ **Sem congelamentos longos**: os efeitos são preparados enquanto o jogo carrega e ficam guardados, então cada lugar faz isso uma vez. Se algo precisar esperar, aparece um cenário de papelão animado em vez de uma imagem parada.
 - ⏩ **Pular as falas** (Skip the talking): filmes e cenas terminam sozinhos.
 - 🌍 **13 idiomas, textos e vozes**, trocados nas configurações, que mudam junto: inglês, francês, alemão, italiano, espanhol, português, holandês, russo, polonês, sueco, dinamarquês, norueguês e finlandês.
-- ⚙️ **Configurações** na tela de baixo: resolução, nitidez, FPS, volume, vibração.
+- ⚙️ **Configurações** na tela de baixo: resolução, nitidez, FPS, volume, vibração, sensor de movimento.
 - 🧵 **Direto para o jogo**: sem login e sem online.
 
 <img src="docs/images/loading.jpg" alt="A tela de carregamento: um cenário artesanal de papelão" width="60%">
@@ -183,6 +184,7 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 | L1 / R1 | L / R |
 | Tela de cima | A tela de toque do Vita |
 | Tela de baixo, ou **L2** + tela de cima | O painel traseiro |
+| Inclinar o Thor, ou **R2** + analógico direito | O sensor de movimento do Vita |
 | A engrenagem vermelha, na tela de baixo, ou **Select + Start** | Configurações (o jogo pausa) |
 
 ## Créditos e licença

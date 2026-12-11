@@ -25,7 +25,7 @@ public class FeltPadView extends View {
     private final float[] rx = new float[8], ry = new float[8]; private final long[] rt = new long[8]; private int rn;
     private boolean drawer, welcome, btnPressed;
     private int drawerPress = -1;
-    private final RectF[] tags = new RectF[8];   /* the settings, a row each */
+    private final RectF[] tags = new RectF[9];   /* the settings, a row each */
     private final RectF[] langs = new RectF[Lang.KEYS.length];   /* the languages page */
     private final RectF restart = new RectF();
     private boolean page;   /* the languages, over the settings */
@@ -53,8 +53,8 @@ public class FeltPadView extends View {
         Canvas c = new Canvas(board);
         k.cardboard(c, w, h);
         k.felt(c, pad, 26 * k.dp);
-        float top = m + 34 * k.dp, gap = 10 * k.dp, bottom = btnY - btnR - 12 * k.dp, rh = (bottom - top - gap * 3) / 4, half = (w - 2 * m - gap) / 2;
-        for (int i = 0; i < tags.length; i++) { float x = m + (i % 2) * (half + gap), y = top + (i / 2) * (rh + gap); tags[i].set(x, y, x + half, y + rh); }
+        float top = m + 34 * k.dp, gap = 10 * k.dp, bottom = btnY - btnR - 12 * k.dp, rh = (bottom - top - gap * 4) / 5, half = (w - 2 * m - gap) / 2;
+        for (int i = 0; i < tags.length; i++) { float x = m + (i % 2) * (half + gap), y = top + (i / 2) * (rh + gap); tags[i].set(x, y, i == 8 ? w - m : x + half, y + rh); }
         float lh = (bottom - top - gap * 4) / 5, third = (w - 2 * m - gap * 2) / 3;
         for (int i = 0; i < langs.length; i++) { float x = m + (i % 3) * (third + gap), y = top + (i / 3) * (lh + gap); langs[i].set(x, y, x + third, y + lh); }
         restart.set(m + 6 * k.dp, btnY - 24 * k.dp, m + 206 * k.dp, btnY + 24 * k.dp);
@@ -96,6 +96,7 @@ public class FeltPadView extends View {
             row(c, 5, tr(Lang.SHARP), tr(Lang.SHARP_NOTE), sharpName(), -1);
             row(c, 6, tr(Lang.BUZZ), tr(Lang.BUZZ_NOTE), null, ThorBridge.getInt("thor_buzz", 1));
             row(c, 7, tr(Lang.VOLUME), tr(Lang.VOLUME_NOTE), Math.round(ThorBridge.getFloat("volume", 1f) * 100) + "%", -1);
+            row(c, 8, tr(Lang.MOTION), tr(Lang.MOTION_NOTE), null, ThorBridge.getInt("gyro", 1));
         }
         if (lang != started) k.tag(c, restart.centerX(), restart.centerY(), restart.width(), restart.height(), drawerPress == RESTART ? 0 : -2, Craft.RED, 0xFFFFFFFF, tr(Lang.RESTART), null);
         k.button(c, btnX, btnY, btnR, btnPressed, true);
@@ -191,6 +192,7 @@ public class FeltPadView extends View {
             case 2: ThorBridge.setFps(!ThorBridge.fps()); break;
             case 4: ThorBridge.setInt("thor_l2_rear", ThorBridge.getInt("thor_l2_rear", 1) != 0 ? 0 : 1); break;
             case 6: ThorBridge.setInt("thor_buzz", ThorBridge.getInt("thor_buzz", 1) != 0 ? 0 : 1); buzz(); break;
+            case 8: ThorBridge.setInt("gyro", ThorBridge.getInt("gyro", 1) != 0 ? 0 : 1); break;
             case 3: { int n = ThorBridge.renderScale() % maxScale() + 1; ThorBridge.setRenderScale(n); break; }
             case 5: { float s = ThorBridge.getFloat("sharpen", 0.35f); ThorBridge.setFloat("sharpen", s <= 0.01f ? 0.35f : s < 0.5f ? 0.7f : 0f); break; }
             case 7: { float v = ThorBridge.getFloat("volume", 1f); v = v > 0.99f ? 0.25f : Math.min(1f, Math.round(v * 4 + 1) / 4f); ThorBridge.setFloat("volume", v); break; }

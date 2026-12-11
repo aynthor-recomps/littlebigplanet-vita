@@ -18,6 +18,7 @@ public final class ThorBridge {
     public static native void setAway(boolean on);   /* the app is off the screen */
     public static void away(boolean on) { if (ready()) setAway(on); }
     public static native int menu();   /* how many times Select + Start asked for the settings */
+    public static native void motion(boolean gyro, float x, float y, float z, long ns);   /* (ThorMotion) */
     public static native void setPaused(boolean on);
 
     /* the calls before libmain is loaded (or on a build without it) do nothing rather than crash the app */

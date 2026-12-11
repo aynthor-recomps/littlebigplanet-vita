@@ -158,10 +158,11 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 - 🎮 **Native code**: the Vita game translated to ARM ([Nativ](https://github.com/TheLostPantheon/nativ)). 30 fps, the game's own rate.
 - 🖥️ **Twice the Vita's resolution** on the top screen, filling all of it.
 - 📱 **The rear touch pad is the bottom screen**, a piece of felt in the game's handmade style. Or hold **L2** and touch the top screen.
+- 🔄 **Motion sensor**: levels that tilt the Vita use the Thor's own. Rather not turn it? Hold **R2** and move the **right stick**.
 - ⏳ **No long freezes**: effects are prepared while the game loads, and kept, so each place does it once. If something must wait, an animated cardboard scene shows instead of a frozen picture.
 - ⏩ **Skip the talking**: films and cutscenes end by themselves.
 - 🌍 **13 languages, text and voices**, changed in the settings, which follow them too: English, French, German, Italian, Spanish, Portuguese, Dutch, Russian, Polish, Swedish, Danish, Norwegian and Finnish.
-- ⚙️ **Settings** on the bottom screen: resolution, sharpness, FPS, volume, buzz.
+- ⚙️ **Settings** on the bottom screen: resolution, sharpness, FPS, volume, buzz, motion sensor.
 - 🧵 **Straight to playing**: no sign-in, no online.
 
 <img src="docs/images/loading.jpg" alt="The loading picture: a handmade cardboard scene" width="60%">
@@ -183,6 +184,7 @@ Tested on the first levels so far. The first visit to a level can have short pau
 | L1 / R1 | L / R |
 | Top screen | The Vita's touch screen |
 | Bottom screen, or **L2** + top screen | The rear touch pad |
+| Tilt the Thor, or **R2** + right stick | The Vita's motion sensor |
 | The red cog, bottom screen, or **Select + Start** | Settings (the game pauses) |
 
 ## Credits and license

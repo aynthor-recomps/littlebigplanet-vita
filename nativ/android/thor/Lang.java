@@ -36,7 +36,8 @@ final class Lang {
         /* the first start, choosing the game's folder (ImportActivity) */
         FILES = 31, ALL_SET = 32, CHOOSE = 33, CHOOSE_NOTE = 34, NO_UPDATE = 35, NO_GAME = 36, MISSING = 37, AGAIN_NOTE = 38, NO_PICKER = 39, LOOKING = 40, SPACE = 41, COPYING = 42, NOT_DONE = 43, READY = 44, FREE_IT = 45, STOPPED = 46, PLAY = 47, CHOOSE_AGAIN = 48, CHOOSE_FOLDER = 49,
         /* the game made here, from the player's own files (Convert) */
-        NEED = 50, OLD = 51, KEEP_OPEN = 52, S_OPEN = 53, S_READ = 54, S_BUILD = 55, FAILED = 56, NET = 57;
+        NEED = 50, OLD = 51, KEEP_OPEN = 52, S_OPEN = 53, S_READ = 54, S_BUILD = 55, FAILED = 56, NET = 57,
+        MOTION = 58, MOTION_NOTE = 59;
 
     static String tr(int lang, int what) { return T[what][lang < T[what].length ? lang : 0]; }
 
@@ -99,5 +100,7 @@ final class Lang {
         {"Building the game", "Construction du jeu", "Spiel wird gebaut", "Costruzione del gioco", "Construyendo el juego", "Montando o jogo", "Spel bouwen", "Собираем игру", "Budowanie gry", "Bygger spelet", "Bygger spillet", "Bygger spillet", "Rakennetaan peliä"},
         {"It couldn't be finished: ", "Impossible de terminer : ", "Es wurde nicht fertig: ", "Non completato: ", "No se pudo terminar: ", "Não deu para terminar: ", "Het is niet gelukt: ", "Не удалось закончить: ", "Nie udało się dokończyć: ", "Det gick inte att slutföra: ", "Det blev ikke færdigt: ", "Det ble ikke ferdig: ", "Ei valmistunut: "},
         {"Connect to the internet to convert (only this once).", "Connectez-vous à Internet pour convertir (une seule fois).", "Zum Umwandeln brauchst du Internet (nur dieses eine Mal).", "Collegati a Internet per convertire (solo questa volta).", "Conéctate a internet para convertir (solo esta vez).", "Conecte à internet para converter (só desta vez).", "Maak verbinding met internet om om te zetten (alleen nu).", "Подключитесь к интернету для преобразования (один раз).", "Połącz się z internetem, aby przekonwertować (tylko raz).", "Anslut till internet för att konvertera (bara denna gång).", "Gå på internettet for at konvertere (kun denne ene gang).", "Koble til internett for å konvertere (bare denne gangen).", "Yhdistä internetiin muuntamista varten (vain tämän kerran)."},
+        {"Motion sensor", "Capteur de mouvement", "Bewegungssensor", "Sensore di movimento", "Sensor de movimiento", "Sensor de movimento", "Bewegingssensor", "Датчик движения", "Czujnik ruchu", "Rörelsesensor", "Bevægelsessensor", "Bevegelsessensor", "Liiketunnistin"},
+        {"Tilt the Thor. Or hold R2 and use the right stick", "Inclinez la Thor. Ou maintenez R2 et le stick droit", "Neige den Thor. Oder halte R2 und nutze den rechten Stick", "Inclina il Thor. Oppure tieni R2 e usa la levetta destra", "Inclina la Thor. O mantén R2 y usa el stick derecho", "Incline o Thor. Ou segure R2 e use o analógico direito", "Kantel de Thor. Of houd R2 vast en gebruik de rechterstick", "Наклоняйте Thor. Или держите R2 и правый стик", "Przechyl Thora. Albo trzymaj R2 i użyj prawej gałki", "Luta Thor. Eller håll R2 och använd höger spak", "Vip Thor. Eller hold R2 og brug højre pind", "Vipp Thor. Eller hold R2 og bruk høyre spak", "Kallista Thoria. Tai pidä R2 ja käytä oikeaa sauvaa"}
     };
 }

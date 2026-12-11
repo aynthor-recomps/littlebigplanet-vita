@@ -47,6 +47,7 @@ public class ImportActivity extends Activity {
     private static volatile int state;   /* 0 ask, 1 copying, 2 problem, 3 done (static: a conversion goes on if Android makes this screen again) */
     private static volatile String line1 = "", line2 = "";
     private static volatile float progress;
+    private static volatile long begun;   /* when the work on screen began */
     private boolean pack;   /* the published app */
     private static final int ABI = 1;   /* recompiler/gamepack.h */
     private int lang;   /* the words' language, and the game's as it starts: English until another is chosen here */
@@ -68,6 +69,11 @@ public class ImportActivity extends Activity {
         else if (complete(new File(getFilesDir(), "fs/app0")) == null || complete(external()) == null) { play(); return; }
         screen = new Screen(this);
         setContentView(screen);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            android.view.WindowInsetsController ic = getWindow().getInsetsController();
+            if (ic != null) { ic.hide(android.view.WindowInsets.Type.systemBars()); ic.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); }
+        }
         if (state == 1) return;   /* (its conversion is still going) */
         if (pack && Convert.begun(this)) { convert(null, 0); return; }   /* one that was cut short: on from there */
         ask(bad);
@@ -126,6 +132,7 @@ public class ImportActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req != PICK || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri tree = data.getData();
+        begun = android.os.SystemClock.elapsedRealtime();
         state = 1; line1 = tr(Lang.LOOKING); line2 = ""; progress = 0; if (screen != null) screen.postInvalidate();
         new Thread(() -> importFrom(tree), "import").start();
     }
@@ -198,6 +205,7 @@ public class ImportActivity extends Activity {
 
     /* the player's own files (null: copied in already) into the game, here */
     private void convert(Map<String, Uri> own, long size) {
+        if (own == null || begun == 0) begun = android.os.SystemClock.elapsedRealtime();
         state = 1; progress = 0; line1 = tr(own != null ? Lang.LOOKING : Lang.S_BUILD); line2 = tr(Lang.KEEP_OPEN);
         final Context c = getApplicationContext(); final int l = lang;
         Convert.Says says = (part, step) -> {
@@ -229,33 +237,65 @@ public class ImportActivity extends Activity {
     private static final class Screen extends View {
         private final ImportActivity a; private final Craft k; private final RectF btn = new RectF(), world = new RectF();
         Screen(ImportActivity a) { super(a); this.a = a; k = new Craft(a.getResources().getDisplayMetrics().density); }
+        /* everything that stays as it is, drawn once (the felt and the board are many strokes: while it converts, the Thor
+         * has better things to do), and over it what moves */
+        private android.graphics.Bitmap still; private String stillOf = "";
+        private final RectF bar = new RectF();
         @Override protected void onDraw(Canvas c) {
+            String now = state + "|" + line1 + "|" + (state == 1 && line1.equals(a.tr(Lang.COPYING)) && !line2.equals(a.tr(Lang.KEEP_OPEN)) ? "" : line2) + "|" + a.lang + "|" + getWidth() + "x" + getHeight();
+            if (still == null || still.getWidth() != getWidth() || still.getHeight() != getHeight()) { if (still != null) still.recycle(); still = android.graphics.Bitmap.createBitmap(Math.max(1, getWidth()), Math.max(1, getHeight()), android.graphics.Bitmap.Config.ARGB_8888); stillOf = ""; }
+            if (!now.equals(stillOf)) { drawStill(new Canvas(still)); stillOf = now; }
+            c.drawBitmap(still, 0, 0, null);
+            if (state == 1) { drawMoving(c); postInvalidateDelayed(100); }
+        }
+        private void drawStill(Canvas c) {
             float w = getWidth(), h = getHeight(), dp = k.dp;
             k.cardboard(c, w, h); k.letters(a.lang);
             float cw = Math.min(w * .7f, 760 * dp), ch = h * .62f, cx = w / 2, cy = h * .42f;
             RectF r = new RectF(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2);
             k.felt(c, r, 22 * dp);
-            k.text.setColor(Craft.THREAD); k.text.setTextSize(30 * dp); k.text.setAlpha(255);
-            c.drawText(a.tr(state == 3 ? Lang.ALL_SET : Lang.FILES), cx, r.top + 70 * dp, k.text);
-            k.fit(line1, 18 * dp, cw * .9f); c.drawText(line1, cx, r.top + 130 * dp, k.text);
-            k.text.setTextSize(14 * dp); k.text.setAlpha(210); c.drawText(ellipsize(line2, cw * .85f), cx, r.top + 162 * dp, k.text); k.text.setAlpha(255);
+            /* (in parts of the card, so that nothing meets whatever the screen's height: Android's bar may take some) */
+            float u = Math.min(dp, ch / 250);
+            k.text.setColor(Craft.THREAD); k.text.setTextSize(30 * u); k.text.setAlpha(255);
+            c.drawText(a.tr(state == 3 ? Lang.ALL_SET : Lang.FILES), cx, r.top + ch * .25f, k.text);
+            k.fit(line1, 18 * u, cw * .9f); c.drawText(line1, cx, r.top + ch * .44f, k.text);
+            k.text.setTextSize(14 * u); k.text.setAlpha(210); if (state != 1 || !line1.equals(a.tr(Lang.COPYING)) || line2.equals(a.tr(Lang.KEEP_OPEN))) c.drawText(ellipsize(line2, cw * .85f), cx, r.top + ch * .56f, k.text); k.text.setAlpha(255);
             world.setEmpty();
-            if (state == 1) postInvalidateDelayed(800);   /* (from wherever the work is going on) */
             if (state == 0 || state == 2) {   /* the language, a tap to the next */
                 world.set(w - 220 * dp, 16 * dp, w - 24 * dp, 62 * dp);
                 k.tag(c, world.centerX(), world.centerY(), world.width(), world.height(), 2, Craft.PAPER, Craft.INK, Lang.NAMES[a.lang], null);
             }
-            if (state == 1) {   /* a stitched bar filling with red felt */
-                RectF bar = new RectF(r.left + 50 * dp, r.bottom - 96 * dp, r.right - 50 * dp, r.bottom - 62 * dp);
-                k.fill.setStyle(Paint.Style.FILL); k.fill.setColor(Craft.FELT_DARK); c.drawRoundRect(bar, 17 * dp, 17 * dp, k.fill);
-                k.fill.setColor(Craft.RED); c.drawRoundRect(new RectF(bar.left, bar.top, bar.left + Math.max(bar.height(), bar.width() * progress), bar.bottom), 17 * dp, 17 * dp, k.fill);
-                k.stitch(c, bar, 17 * dp, Craft.THREAD);
-                k.text.setTextSize(16 * dp); c.drawText(Math.round(progress * 100) + "%", cx, bar.bottom + 26 * dp, k.text);
-                btn.setEmpty();
-            } else {
+            if (state == 1) { bar.set(r.left + cw * .1f, r.top + ch * .63f, r.right - cw * .1f, r.top + ch * .745f); btn.setEmpty(); }
+            else {
                 String label = a.tr(state == 3 ? Lang.PLAY : state == 2 ? Lang.CHOOSE_AGAIN : Lang.CHOOSE_FOLDER);
                 btn.set(cx - 120 * dp, r.bottom + 30 * dp, cx + 120 * dp, r.bottom + 90 * dp);
                 k.tag(c, btn.centerX(), btn.centerY(), btn.width(), btn.height(), 1.5f, Craft.RED, 0xFFFFFFFF, label, null);
+            }
+        }
+        /* it is working: a bar filling with red felt that light runs along, a button that turns, and the time so far */
+        private void drawMoving(Canvas c) {
+            float dp = k.dp, rad = bar.height() / 2, u = Math.min(dp, bar.height() / 30), cx = bar.centerX(); long t = android.os.SystemClock.uptimeMillis();
+            k.letters(a.lang);
+            k.fill.setStyle(Paint.Style.FILL); k.fill.setColor(Craft.FELT_DARK); c.drawRoundRect(bar, rad, rad, k.fill);
+            RectF done = new RectF(bar.left, bar.top, bar.left + Math.max(bar.height(), bar.width() * progress), bar.bottom);
+            k.fill.setColor(Craft.RED); c.drawRoundRect(done, rad, rad, k.fill);
+            c.save(); android.graphics.Path in = new android.graphics.Path(); in.addRoundRect(done, rad, rad, android.graphics.Path.Direction.CW); c.clipPath(in);
+            float step = bar.height() * 1.1f, off = (t % 1400) / 1400f * step * 2;
+            k.line.setStyle(Paint.Style.STROKE); k.line.setColor(0x38FFFFFF); k.line.setStrokeWidth(step * .55f);
+            for (float x = done.left - step * 3 + off; x < done.right + step * 2; x += step * 2) c.drawLine(x, done.bottom + rad, x + bar.height() * 1.4f, done.top - rad, k.line);
+            c.restore();
+            k.stitch(c, bar, rad, Craft.THREAD);
+            float by = bar.bottom + (bar.height() * .95f), br = bar.height() * .42f;
+            long sec = begun > 0 ? (android.os.SystemClock.elapsedRealtime() - begun) / 1000 : 0;
+            String s = Math.round(progress * 100) + "%   ·   " + (sec >= 3600 ? String.format("%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60) : String.format("%d:%02d", sec / 60, sec % 60));
+            k.text.setColor(Craft.THREAD); k.text.setAlpha(255); k.text.setTextSize(16 * u);
+            c.drawText(s, cx, by + 6 * u, k.text);
+            c.save(); float bx = cx - k.text.measureText(s) / 2 - br - 14 * u; c.rotate((t % 3000) / 3000f * 360, bx, by);
+            k.fill.setColor(Craft.RED); c.drawCircle(bx, by, br, k.fill); k.fill.setColor(Craft.RED_DARK); c.drawCircle(bx, by, br * .72f, k.fill);
+            k.fill.setColor(Craft.THREAD); for (int i = 0; i < 4; i++) c.drawCircle(bx + (i % 2 * 2 - 1) * br * .28f, by + (i / 2 * 2 - 1) * br * .28f, br * .13f, k.fill);
+            c.restore();
+            if (line1.equals(a.tr(Lang.COPYING)) && !line2.equals(a.tr(Lang.KEEP_OPEN))) { /* (the file being copied changes too often for the still picture) */
+                k.text.setTextSize(14 * u); k.text.setAlpha(210); c.drawText(ellipsize(line2, bar.width()), cx, bar.top - bar.height() * .7f, k.text); k.text.setAlpha(255);
             }
         }
         private String ellipsize(String s, float max) {

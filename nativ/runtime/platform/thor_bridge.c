@@ -2,6 +2,7 @@
  * screen's felt pad is the Vita's rear panel, and its settings drawer reads and writes the runtime's settings. */
 #if defined(__ANDROID__)
 #include <jni.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "settings.h"
@@ -11,6 +12,7 @@ void gfx_gpu_render_scale_request(int n);                             /* (gfx_gp
 int gfx_gpu_render_scale_wanted(void);
 void metrics_osd_set(int level);                                     /* (metrics.c: 0 off, 1 the frame rate, 2 everything) */
 int metrics_osd_level(void);
+void window_thor_motion(int gyro, const float v[3], uint64_t ns);    /* (window.c) */
 void overlay_set_away(int on);                                        /* (overlay.cpp: the app off the screen) */
 int overlay_thor_menu(void);                                         /* (overlay.cpp: Select + Start, how many times so far) */
 void overlay_set_paused(int on);                                      /* (overlay.cpp: the game held, its clock too) */
@@ -52,6 +54,9 @@ JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setFps(JNIEnv *env,
 JNIEXPORT jboolean JNICALL Java_org_projectnativ_thor_ThorBridge_fps(JNIEnv *env, jclass cls) { (void)env; (void)cls; return metrics_osd_level() > 0; }
 JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setAway(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; overlay_set_away(on); }
 JNIEXPORT jint JNICALL Java_org_projectnativ_thor_ThorBridge_menu(JNIEnv *env, jclass cls) { (void)env; (void)cls; return overlay_thor_menu(); }
+JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_motion(JNIEnv *env, jclass cls, jboolean gyro, jfloat x, jfloat y, jfloat z, jlong ns) {
+	(void)env; (void)cls; const float v[3] = {x, y, z}; window_thor_motion(gyro, v, (uint64_t)ns);
+}
 /* the drawer open: the game holds still, as the desktop's menu does */
 JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setPaused(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; overlay_set_paused(on); }
 #endif

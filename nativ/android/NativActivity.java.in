@@ -74,8 +74,10 @@ public class NativActivity extends SDLActivity {
         displayRefresh();
         thor = new org.projectnativ.thor.ThorBottom(this);
         thor.start();
+        motion = new org.projectnativ.thor.ThorMotion(this);
     }
     private org.projectnativ.thor.ThorBottom thor;
+    private org.projectnativ.thor.ThorMotion motion;
 
     /* off the screen (Home, sleep): the game holds still, and the lower screen goes back to the system */
     @Override
@@ -83,9 +85,11 @@ public class NativActivity extends SDLActivity {
         super.onStart();
         org.projectnativ.thor.ThorBridge.away(false);
         if (thor != null) thor.away(false);
+        if (motion != null) motion.start();
     }
     @Override
     protected void onStop() {
+        if (motion != null) motion.stop();
         org.projectnativ.thor.ThorBridge.away(true);
         if (thor != null) thor.away(true);
         super.onStop();
@@ -141,10 +145,11 @@ public class NativActivity extends SDLActivity {
     /* SDL asks for the window's orientation after it creates/resizes it; with no SDL_HINT_ORIENTATIONS it chooses
      * FULL_USER, which follows the sensor and turned this port portrait (960x1280) whenever the handheld was held
      * upright -- the 16:9 Vita frame then got fill-cropped to a slice. The manifest says landscape, but this call
-     * runs later and wins, so override it: sensor landscape, both directions, never portrait. */
+     * runs later and wins, so override it: the one landscape, whichever way it is held -- the games that have the Vita
+     * turned on its side are played by turning the Thor, and the picture mustn't turn back. */
     @Override
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
     }
 
     /* the memory images are copied out of the APK once per install of it: an update (a new build, another version of
