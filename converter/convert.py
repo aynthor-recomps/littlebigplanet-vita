@@ -43,8 +43,28 @@ class Problem(Exception):
     def __init__(self, text, code="failed", detail=""): super().__init__(text); self.code, self.detail = code, detail
 
 
+STEP = ["open"]
+WHY = {   # a stop's kind -> what to tell the person (the app on the Thor has these in each language: Lang.F_*)
+    "files": "The game's files could not be opened. One may be incomplete or damaged, or the licence is from another copy: get them again and run this again.",
+    "version": "The game's code could not be read. It must be the European version (PCSF00021) with update 1.22.",
+    "memory": "This machine ran out of memory. Close other programs and run this again: it goes on from where it stopped.",
+    "space": "The disk is full: free some 7 GB and run this again (it goes on from where it stopped).",
+    "app": "This is a fault in the converter, not in your files. Get the newest version; if it still happens, send us the line below:\n  https://github.com/aynthor-recomps/littlebigplanet-vita/issues"}
+
+
+def why(code, text):
+    """(the kind of stop, its most telling line) from a failed step's exit code and output"""
+    low = text.lower(); lines = [l.strip() for l in text.strip().splitlines() if l.strip()] or ["?"]
+    tell = next((l for l in lines if "error" in l.lower() and not l.startswith(">>>")), next((l for l in reversed(lines) if not l.startswith(">>>")), lines[-1]))
+    tell = " ".join(os.path.basename(w) if ("/" in w or "\\" in w) and not w.startswith("http") else w for w in tell.split())[:140]
+    if "no space left" in low or "enospc" in low or "disk full" in low: return "space", tell
+    if code in (-9, 137, -1073741801) or "memoryerror" in low or "out of memory" in low or "outofmemory" in low or "bad_alloc" in low or "cannot allocate" in low: return "memory", tell
+    return {"open": "files", "read": "version"}.get(STEP[0], "app"), tell
+
+
 def at(part, code, text):
     """where it is (0 to 1): a line for the app on the Thor, else for the person at the computer"""
+    STEP[0] = code
     if ANDROID: print(f"@ {part:.3f} {code}", flush=True)
     elif text: print(f"\n[{part * 100:3.0f}%] {text}", flush=True)
 
@@ -54,7 +74,8 @@ def run(argv, env=None, cwd=None):
     text = r.stdout.decode("utf-8", "replace")
     if r.returncode:
         print(text[-4000:], flush=True)
-        raise Problem("It stopped at the step above: the lines before this one say why.", "failed", (text.strip().splitlines() or ["?"])[-1][:160])
+        kind, tell = why(r.returncode, text)
+        raise Problem(WHY[kind] + "\n\n  " + tell, kind, "7" if kind == "space" else tell)
     return text
 
 
@@ -295,4 +316,4 @@ if __name__ == "__main__":
     except KeyboardInterrupt: sys.exit("\nStopped.")
     except Exception as e:
         if not ANDROID: raise
-        import traceback; traceback.print_exc(); print(f"problem failed {type(e).__name__}: {e}", flush=True); sys.exit(1)
+        import traceback; traceback.print_exc(); print(f"problem {'memory' if isinstance(e, MemoryError) else 'space' if getattr(e, 'errno', 0) == 28 else 'app'} {type(e).__name__}: {str(e)[:120]}", flush=True); sys.exit(1)

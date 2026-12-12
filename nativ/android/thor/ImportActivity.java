@@ -115,10 +115,21 @@ public class ImportActivity extends Activity {
         return String.format(tr(Lang.MISSING), missing, first);
     }
 
+    /* a sentence in lines no wider than the room */
+    static java.util.List<String> wrap(String s, float room, android.graphics.Paint p) {
+        java.util.List<String> out = new java.util.ArrayList<>(); String line = "";
+        for (String w : s.split(" ")) {
+            String t = line.isEmpty() ? w : line + " " + w;
+            if (!line.isEmpty() && p.measureText(t) > room) { out.add(line); line = w; } else line = t;
+        }
+        if (!line.isEmpty()) out.add(line);
+        return out;
+    }
     private void ask(String problem) {
         state = problem == null ? 0 : 2;
-        line1 = problem == null ? tr(Lang.CHOOSE) : problem;
-        line2 = problem == null ? tr(Lang.CHOOSE_NOTE) : tr(Lang.AGAIN_NOTE);
+        int cut = problem == null ? -1 : problem.indexOf('\n');   /* (a problem's words, then the line to send us) */
+        line1 = problem == null ? tr(Lang.CHOOSE) : cut < 0 ? problem : problem.substring(0, cut);
+        line2 = problem == null ? tr(Lang.CHOOSE_NOTE) : cut < 0 || cut + 1 >= problem.length() ? tr(Lang.AGAIN_NOTE) : problem.substring(cut + 1);
         if (screen != null) screen.postInvalidate();
     }
 
@@ -223,7 +234,9 @@ public class ImportActivity extends Activity {
                 Convert.run(c, says);
                 state = 3; line1 = Lang.tr(l, Lang.READY); line2 = "";
             } catch (Convert.Stopped e) {
-                ask(e.code.equals("need") ? String.format(tr(Lang.NEED), e.detail) : e.code.equals("space") ? String.format(tr(Lang.SPACE), 7.0, new StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes() / 1e9) : e.code.equals("net") ? tr(Lang.NET) : tr(Lang.FAILED) + e.detail);
+                ask(e.code.equals("need") ? String.format(tr(Lang.NEED), e.detail) : e.code.equals("space") ? String.format(tr(Lang.SPACE), 7.0, new StatFs(getFilesDir().getAbsolutePath()).getAvailableBytes() / 1e9) : e.code.equals("net") ? tr(Lang.NET)
+                    : e.code.equals("files") ? tr(Lang.F_FILES) + "\n" + e.detail : e.code.equals("version") ? tr(Lang.F_VERSION) + "\n" + e.detail
+                    : e.code.equals("memory") ? tr(Lang.F_MEMORY) : e.code.equals("app") ? tr(Lang.F_APP) + "\n" + e.detail : tr(Lang.FAILED) + e.detail);
             } catch (Exception e) {
                 Log.e(TAG, "convert", e); ask(tr(Lang.FAILED) + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
             }
@@ -258,8 +271,15 @@ public class ImportActivity extends Activity {
             float u = Math.min(dp, ch / 250);
             k.text.setColor(Craft.THREAD); k.text.setTextSize(30 * u); k.text.setAlpha(255);
             c.drawText(a.tr(state == 3 ? Lang.ALL_SET : Lang.FILES), cx, r.top + ch * .25f, k.text);
-            k.fit(line1, 18 * u, cw * .9f); c.drawText(line1, cx, r.top + ch * .44f, k.text);
-            k.text.setTextSize(14 * u); k.text.setAlpha(210); if (state != 1 || !line1.equals(a.tr(Lang.COPYING)) || line2.equals(a.tr(Lang.KEEP_OPEN))) c.drawText(ellipsize(line2, cw * .85f), cx, r.top + ch * .56f, k.text); k.text.setAlpha(255);
+            float y2 = r.top + ch * .56f;
+            if (state == 2) {   /* a problem: its words in as many lines as they need (to four), then the small line under them */
+                float size = 16 * u; java.util.List<String> ls;
+                do { k.text.setTextSize(size); ls = wrap(line1, cw * .88f, k.text); size -= u; } while (ls.size() > 4 && size > 9 * u);
+                float lh = (size + u) * 1.28f, y0 = r.top + ch * .45f - (ls.size() - 1) * lh / 2;
+                for (int i = 0; i < ls.size(); i++) c.drawText(ls.get(i), cx, y0 + i * lh, k.text);
+                y2 = Math.max(y2, y0 + ls.size() * lh + 4 * u);
+            } else { k.fit(line1, 18 * u, cw * .9f); c.drawText(line1, cx, r.top + ch * .44f, k.text); }
+            k.text.setTextSize((state == 2 ? 12 : 14) * u); k.text.setAlpha(210); if (state != 1 || !line1.equals(a.tr(Lang.COPYING)) || line2.equals(a.tr(Lang.KEEP_OPEN))) c.drawText(ellipsize(line2, cw * .85f), cx, y2, k.text); k.text.setAlpha(255);
             world.setEmpty();
             if (state == 0 || state == 2) {   /* the language, a tap to the next */
                 world.set(w - 220 * dp, 16 * dp, w - 24 * dp, 62 * dp);

@@ -157,6 +157,8 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 
 ## Novidades da 1.5
 
+**1.5.1** corrige a conversão, que parava no final na 1.5, e agora explica o que deu errado quando ela para.
+
 > [!IMPORTANT]
 > Vindo da 1.2 até a 1.4: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
 

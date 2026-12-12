@@ -9,7 +9,7 @@ None of the game's is in any of them.
   make_kit.py android TOOLS PYTHON ZIG LIBCAPSTONE.so OUT   the app's EXTRA folder (android/make-apk.py). PYTHON: prefix/ of
                                                python.org's Python for Android; ZIG: zig for aarch64 Linux (the wheel's ziglang)
 ANDROID_NDK_HOME for tools and android."""
-import glob, os, shutil, subprocess, sys, tempfile, zipfile
+import re, glob, os, shutil, subprocess, sys, tempfile, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 SKIP = shutil.ignore_patterns("__pycache__", "tests", ".DS_Store", "._*")
 HEADERS = ("aarch64-linux-musl", "generic-musl", "aarch64-linux-any", "any-linux-any")
@@ -27,6 +27,12 @@ def tools(nativ, out):
     for f in ("LICENSE", "LICENSE.txt", "COPYING"):
         if os.path.isfile(os.path.join(nativ, f)): shutil.copy(os.path.join(nativ, f), out)
     open(os.path.join(out, "version.txt"), "w").write("littlebigplanet-vita\n")
+    # every hook the pack names has to be in the stand-in, or the game's code doesn't link (1.5: lbp_unlock was not)
+    toml, host = open(os.path.join(nativ, "packs", "PCSF00021", "pack.toml")).read(), open(os.path.join(HERE, "host.c")).read()
+    for kind, pre in (("HOOKS", "recomp_hook_"), ("IHOOKS", "recomp_ihook_")):
+        for m in re.findall(r'^%s\s*=\s*"([^"]*)"' % kind, toml, re.M):
+            for h in m.split():
+                if "F(%s%s)" % (pre, h.split(":")[1]) not in host: sys.exit("host.c lacks %s%s" % (pre, h.split(":")[1]))
     lib = os.path.join(out, "lib"); os.makedirs(lib)
     for f in ("libc.so", "libm.so"): shutil.copy(os.path.join(clang(), "sysroot", "usr", "lib", "aarch64-linux-android", "28", f), lib)
     subprocess.run([os.path.join(clang(), "bin", "aarch64-linux-android28-clang"), "-shared", "-nostdlib", "-Wl,-soname,libmain.so", "-Wl,--build-id=none", "-s",

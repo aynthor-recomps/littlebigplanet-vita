@@ -79,6 +79,7 @@ final class Convert {
         int rc = q.waitFor();
         if (rc != 0) {
             if (code.equals("need")) ImportActivity.delete(work(c));   /* (another folder, from the start) */
+            if (code.equals("failed") && detail.isEmpty()) code = rc == 137 || rc == 9 ? "memory" : "app";   /* (it said nothing: Android took it away for memory, or it broke) */
             throw new Stopped(code, detail.isEmpty() ? "(" + rc + ")" : detail);
         }
         File fs = new File(c.getFilesDir(), "fs"), app0 = new File(fs, "app0"); fs.mkdirs(); ImportActivity.delete(app0);
