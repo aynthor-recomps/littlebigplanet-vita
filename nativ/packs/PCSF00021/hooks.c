@@ -5,11 +5,15 @@
 
 #ifdef RECOMP_GAMEPACK   /* (the game's code is a library of its own: by address) */
 #define GAME_FN(a) static void fn_##a(Cpu *c) { GuestFn f = recomp_lookup(0x##a##u); if (f) f(c); }
-GAME_FN(813f1202) GAME_FN(81075f8a)
+GAME_FN(813f1202) GAME_FN(81075f8a) GAME_FN(811603d2) GAME_FN(8118621a)
 #else
 void fn_813f1202(Cpu *c);   /* the cutscene camera's own cancel, what its skip button calls (r0 the camera manager) */
 void fn_81075f8a(Cpu *c);   /* a cutscene level's "skip" (it asks first whether one is playing) */
+void fn_811603d2(Cpu *c);   /* where the game's player state is kept */
+void fn_8118621a(Cpu *c);   /* the script's SetLevelUnlocked: (the game, &slot id) */
 #endif
+
+const char *host_path_str(const char *p, char *buf, size_t n);   /* (io.c) */
 
 static int skip_on(void) { return settings_int("thor_skip", 0); }
 /* a guest function from inside a hook: the caller's registers come back as they were */
@@ -17,13 +21,100 @@ static void call_guest(Cpu *c, void (*f)(Cpu *), uint32_t r0) {
 	Cpu k = *c; c->r[0] = r0; f(c);
 	uint32_t stop = c->stop; *c = k; c->stop = stop;
 }
+/* "Unlock every level" (thor_unlock_all), for testing, and undone when it is turned off: each of the game's own levels the
+ * player has not unlocked yet is unlocked the way its scripts do it (SetLevelUnlocked, fn_8118621a: the game, &level id).
+ * What the player has of each level is a sorted array in the player state (fn_811603d2's): +0x230, count +0x234, 0xa8 bytes
+ * each, the level's id (kind, number) at +0 and its flags at +0x52, 2 "unlocked"; the game's own levels are of kind 0. A
+ * level the player has played has its record: +8 (a time) or +0x48 (counts) not 0.
+ *
+ * The levels it unlocked are kept in a list next to the save (savedata0:.thor_unlocked, a number a line). A level leaves the
+ * list when the game unlocks it itself (fn_811a5ff0, each player's unlock, seen by the hook lbp_unlock: finishing the level
+ * before it; a game converted before 1.5 lacks that hook, hence recompiler/gamepack.h's ABI 2) or once the player has played it. Off, each level still on the list is locked again (its flag cleared, the
+ * player's state marked changed, +0x3f bit 0, as fn_811a5ff0 marks it, so the game saves it): the player's own progress,
+ * the levels they unlocked and the ones they played, stays as it is. The list stays until the game unlocks those levels,
+ * so a save not yet written when the game was closed is locked again at the next start. */
+#define UNLOCK_MAX 1024
+static uint32_t ul_ids[UNLOCK_MAX]; static int ul_n = -1, ul_ours;
+static const char *ul_path(char *buf, size_t n) { return host_path_str("savedata0:.thor_unlocked", buf, n); }
+static void ul_load(void) {
+	if (ul_n >= 0) return;
+	ul_n = 0; char p[1024]; FILE *f = fopen(ul_path(p, sizeof p), "r"); unsigned v;
+	if (f) { while (ul_n < UNLOCK_MAX && fscanf(f, "%u", &v) == 1) ul_ids[ul_n++] = v; fclose(f); }
+}
+static void ul_save(void) {   /* whole, or not at all */
+	char p[1024], t[1040]; ul_path(p, sizeof p);
+	if (!ul_n) { remove(p); return; }
+	snprintf(t, sizeof t, "%s.tmp", p); FILE *f = fopen(t, "w"); if (!f) return;
+	for (int i = 0; i < ul_n; i++) fprintf(f, "%u\n", ul_ids[i]);
+	if (fclose(f) == 0) rename(t, p); else remove(t);
+}
+static int ul_find(uint32_t id) { for (int i = 0; i < ul_n; i++) if (ul_ids[i] == id) return i; return -1; }
+static void ul_drop(int i) { ul_ids[i] = ul_ids[--ul_n]; }
+/* fn_811a5ff0 (the player state, &level id): a level unlocked by the game itself is the player's */
+void recomp_hook_lbp_unlock(Cpu *c) {
+	if (ul_ours || !c->r[1] || RD32(c->r[1]) != 0) return;
+	ul_load(); const int i = ul_find(RD32(c->r[1] + 4));
+	if (i >= 0) { fprintf(stderr, "    lbp: level %u unlocked by the game: the player's\n", ul_ids[i]); ul_drop(i); ul_save(); }
+}
+static void unlock_levels(Cpu *c) {
+	static uint64_t next; uint64_t now = display_frames();
+	if (now < next) return;
+	next = now + 60;
+	ul_load();
+	const int on = settings_int("thor_unlock_all", 0);
+	if (!on && !ul_n) return;
+	Cpu k = *c; fn_811603d2(c); const uint32_t g = c->r[0]; { uint32_t stop = c->stop; *c = k; c->stop = stop; }
+	const uint32_t me = g ? RD32(g) : 0, a = me ? RD32(me + 0x230) : 0, n = me ? RD32(me + 0x234) : 0, game = RD32(0x818ff2ecu);
+	if (!a || !n || n > 4096 || !game) return;
+	int changed = 0; uint32_t unlocked = 0, locked = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		const uint32_t e = a + i * 0xa8, id = RD32(e + 4);
+		if (RD32(e) != 0 || !id) continue;
+		const int at = ul_find(id), played = RD32(e + 8) || RD32(e + 0x48);
+		if (at >= 0 && played) { fprintf(stderr, "    lbp: level %u played: the player's\n", id); ul_drop(at); changed = 1; continue; }
+		if (on && !(RD16(e + 0x52) & 2)) {
+			if (at < 0) { if (ul_n == UNLOCK_MAX) continue; ul_ids[ul_n++] = id; ul_save(); }   /* (listed before it is unlocked) */
+			Cpu k2 = *c; const uint32_t sp = (c->r[13] - 64) & ~7u;
+			WR32(sp, 0); WR32(sp + 4, id); c->r[13] = sp - 64; c->r[0] = game; c->r[1] = sp;
+			ul_ours = 1; fn_8118621a(c); ul_ours = 0;
+			const uint32_t stop = c->stop; *c = k2; c->stop = stop;
+			unlocked++;
+		} else if (!on && at >= 0 && (RD16(e + 0x52) & 2)) {
+			WR16(e + 0x52, RD16(e + 0x52) & ~2u); WR8(me + 0x3f, RD8(me + 0x3f) | 1);
+			locked++;
+		}
+	}
+	if (changed) ul_save();
+	if (unlocked || locked) fprintf(stderr, "    lbp: %u levels unlocked, %u locked again (%d on the list)\n", unlocked, locked, ul_n);
+}
 /* films: fn_8101f266 draws a film's frame and asks the film's "has a button been pressed?" function. At 0x8101f38a, r0 is
  * that answer; yes fades the film out. Its caller's return address (pushed under eight VFP words and two of locals) tells a
  * film that fills the screen (fn_8101f6b8, fn_8101f8a0) from a screen standing in a level (fn_8137e716), which plays on. */
+/*
+ * The game's intro ("Skip the game's intro", thor_skip_intro, on by default): the film fn_8100667a plays once at boot
+ * (fn_8101f6b8 called from 0x8100691e, film 0x136b84) and the same film fn_810058aa replays after 900 idle frames
+ * (0x81005c98 / 0x81005cb6), told apart by fn_8101f6b8's own return address (its frame: 0x24 of locals over 7 pushed
+ * registers, above fn_8101f266's 56 bytes). A boot film skipped is not counted as a film shown (gfx_gpu_film_seen), so the
+ * boot's load picture runs on, unbroken, into the first level's load: one loading, not two with black between. */
+static int intro_on(void) { return settings_int("thor_skip_intro", 1); }
+static void attract_sync(void) {   /* fn_810058aa's idle frames before the replay ([0x8187a2f8], 900; an unsigned compare) */
+	static int ours; const int on = intro_on();
+	if (on && RD32(0x8187a2f8u) != 0xffffffffu) { WR32(0x8187a2f8u, 0xffffffffu); ours = 1; }
+	else if (!on && ours) { WR32(0x8187a2f8u, 0x384u); ours = 0; }
+}
 void recomp_ihook_lbp_film(Cpu *c, int reg) {
+	(void)reg; const uint32_t sp = c->r[13], from = RD32(sp + 52) & ~1u;
+	if (from == 0x8101f76au) {   /* fn_8101f6b8: a film over the whole screen, played to its end */
+		const uint32_t by = RD32(sp + 116) & ~1u;
+		const int intro = by == 0x81006922u || by == 0x81005c9cu || by == 0x81005cbau;
+		if (intro) attract_sync();
+		if (intro ? intro_on() : skip_on()) {
+			static uint32_t said; if (said != by) { said = by; fprintf(stderr, "    lbp: film %#x skipped (from %#x)\n", RD32(sp + 76), by); }
+			c->r[0] = 1;
+			if (by == 0x81006922u) return;   /* (the boot's: inside the load picture around it) */
+		}
+	} else if (from == 0x8101f970u && skip_on()) c->r[0] = 1;
 	{ extern void gfx_gpu_film_seen(void); gfx_gpu_film_seen(); }   /* (not a load screen) */
-	(void)reg; uint32_t from = RD32(c->r[13] + 52) & ~1u;
-	if ((from == 0x8101f76au || from == 0x8101f970u) && skip_on()) c->r[0] = 1;
 }
 /* cutscenes: fn_813f193e updates the cutscene camera and, every frame one is up, asks fn_81083b3a whether it may be skipped
  * (here, from 0x813f1d2c; r6 the manager, +4 its camera). Each is cancelled once, a third of a second in, so a level has set
@@ -45,7 +136,65 @@ void recomp_hook_lbp_cutscene(Cpu *c) {
 /* speech bubbles: fn_81066ee6 updates a list of what is drawn over the game (r0: 0xc0 bytes each, +0x608 how many; in each,
  * +0xc its kind, of a table at 0x818eccfc, +0x9c the frames it has been up). Kinds 1 and 2 are speech bubbles, the first in
  * the list the one whose "Close" is taken, after 15 frames: circle pressed for them. */
+/*
+ * R2 + the left stick on the Thor (window_thor_gravity): the world's gravity turned toward where the stick points, so what
+ * rolls -- the eye in the "Rolar" mazes -- goes that way while the screen and the maze hold still (the Vita's pose is held
+ * as it was at R2: window.c). The world (fn_81078c8c's walk) keeps its gravity at +0x1c (x) and +0x20 (y), read by the
+ * physics where it is used; the game writes only y (a level's gravity setting: fn_810c89ac, fn_810cd77c). On R2 let go, or
+ * a new world, it is put back: x as it was, y unless the game has set its own meanwhile. Once a frame (this hook runs once
+ * for each of five lists a frame), eased over about a tenth of a second.
+ */
+static uint32_t lbp_world(void) {
+	const uint32_t g = RD32(0x818ff2ecu); if (!g) return 0;
+	const uint32_t p = RD32(g + 0x84); if (!p) return 0;
+	const uint8_t k = RD8(p + 0x3d); if (k < 4 || k > 5) return 0;
+	const uint32_t t = RD32(p + 0x58); if (!t) return 0;
+	uint32_t w = 0;
+	if (RD32(t + 0x14) >> 8 & 1) w = RD32(t + 0x38 + 4 * (RD32(t + 0x18) >> 2 & 3));
+	else if (RD32(t + 0x10) >> 2 & 1) { const uint32_t q = RD32(t + 0x34); w = q ? RD32(q + 8) : 0; }
+	if (!w) return 0;
+	const uint32_t th = RD32(w + 8); if (!th || !(RD32(th + 0x10) >> 19 & 1)) return 0;
+	const uint32_t q = RD32(th + 0x34); return q ? RD32(q + 0x4c) : 0;
+}
+static void lbp_gravity(void) {
+	static uint64_t last; const uint64_t now = display_frames();
+	if (now == last) return;
+	const float dt = last && now - last < 10 ? (float)(now - last) / 30.0f : 1.0f / 30.0f; last = now;
+	extern int window_thor_gravity(float d[2]);
+	static uint32_t pw; static float g0x, g0y, m, gx, gy; static int on;
+	float d[2]; const int want = window_thor_gravity(d);
+	const uint32_t w = want || on ? lbp_world() : 0;
+	if (on && (!want || w != pw)) {   /* put back */
+		if (pw && w == pw) { wrf(pw + 0x1c, g0x); if (rdf(pw + 0x20) == gy) wrf(pw + 0x20, g0y); }
+		fprintf(stderr, "    lbp: gravity back (%.2f %.2f)\n", g0x, g0y);
+		on = 0;
+	}
+	if (!want || !w) return;
+	if (!on) {
+		pw = w; g0x = rdf(w + 0x1c); g0y = rdf(w + 0x20); m = sqrtf(g0x * g0x + g0y * g0y); gx = g0x; gy = g0y;
+		if (!(m > 0.01f && m < 100)) return;
+		on = 1; fprintf(stderr, "    lbp: gravity steered (world %#x, %.2f %.2f)\n", w, g0x, g0y);
+	}
+	{ static uint64_t said; if (now >= said + 15) { said = now;   /* (what the world holds now, before this frame's write: a writer of its own shows here) */
+		fprintf(stderr, "    lbp: gravity held %.2f %.2f %.2f %.2f, was written %.2f %.2f, stick %.2f %.2f\n", rdf(w + 0x1c), rdf(w + 0x20), rdf(w + 0x24), rdf(w + 0x28), gx, gy, d[0], d[1]); } }
+	/* the pull follows the stick: its direction and, by how far it is pushed, its strength (eased straight across, so a flip
+	 * to the other side passes through no pull at all rather than swinging round); stick let go: as the level has it */
+	static int rest = -1; if (rest < 0) { const char *r = getenv("RECOMP_R2_REST"); rest = r ? atoi(r) : 0; }
+	const float n = sqrtf(d[0] * d[0] + d[1] * d[1]), k = n > 1 ? 1 / n : 1;
+	const float tx = n > 0.05f ? m * d[0] * k : rest ? 0 : g0x, ty = n > 0.05f ? m * d[1] * k : rest ? 0 : g0y, e = 1.0f - expf(-dt / 0.06f);
+	gx += (tx - gx) * e; gy += (ty - gy) * e;
+	wrf(w + 0x1c, gx); wrf(w + 0x20, gy);
+}
+/* where the player is, for the Thor's bottom screen: the game's own answers to its scripts' CurrentLevelIsOurPod
+ * (fn_81075c9c) and GetPodComputerInUse (fn_813b7096) -- two bytes of the game object at 0x818ff2ec */
+void window_thor_place_set(int p);
+static void place_sync(void) {
+	const uint32_t g = RD32(0x818ff2ecu);
+	window_thor_place_set(!g ? 0 : RD8(g + 0x410) ? 2 : RD8(g + 0x3a9) ? 1 : 0);
+}
 void recomp_hook_lbp_bubble(Cpu *c) {
+	lbp_gravity(); attract_sync(); place_sync();
+	unlock_levels(c);
 	uint32_t m = c->r[0], n = RD32(m + 0x608), kind = n ? RD32(m + 0xc) : 0;
 	if (n - 1 > 7 || kind < 0x818eccfcu) return;
 	kind = (kind - 0x818eccfcu) / 96;

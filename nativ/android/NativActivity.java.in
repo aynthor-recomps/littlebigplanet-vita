@@ -7,6 +7,8 @@ import android.system.OsConstants;
 import android.util.Log;
 import android.content.pm.ActivityInfo;
 import android.view.View;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -72,12 +74,43 @@ public class NativActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         immersive(true);
         displayRefresh();
+        org.projectnativ.thor.ThorBridge.top = mSurface;
         thor = new org.projectnativ.thor.ThorBottom(this);
         thor.start();
         motion = new org.projectnativ.thor.ThorMotion(this);
     }
     private org.projectnativ.thor.ThorBottom thor;
     private org.projectnativ.thor.ThorMotion motion;
+
+    /* The Thor's L2 and R2, read here as well as by SDL: a trigger pressed on its own (no stick moving) reached SDL only with
+     * the next stick move, so R2's tilt and L2's rear touch began late or not at all. Each is the axis or its button, whichever
+     * says more; the runtime keeps the larger of this and SDL's (window_thor_trigger). */
+    private final float[] trigAxis = new float[2], trigKey = new float[2], trigSent = {-1, -1};
+    private void trigger(int k) {
+        float v = Math.max(trigAxis[k], trigKey[k]);
+        if (v == trigSent[k]) return;
+        trigSent[k] = v;
+        try { org.projectnativ.thor.ThorBridge.trigger(k, v); } catch (UnsatisfiedLinkError e) { trigSent[k] = -1; }
+    }
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if ((e.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK && e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            trigAxis[0] = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE));
+            trigAxis[1] = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS));
+            trigger(0); trigger(1);
+        }
+        return super.dispatchGenericMotionEvent(e);
+    }
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int c = e.getKeyCode();
+        if ((c == KeyEvent.KEYCODE_BUTTON_L2 || c == KeyEvent.KEYCODE_BUTTON_R2) && e.getRepeatCount() == 0) {
+            int k = c == KeyEvent.KEYCODE_BUTTON_R2 ? 1 : 0;
+            trigKey[k] = e.getAction() == KeyEvent.ACTION_DOWN ? 1f : 0f;
+            trigger(k);
+        }
+        return super.dispatchKeyEvent(e);
+    }
 
     /* off the screen (Home, sleep): the game holds still, and the lower screen goes back to the system */
     @Override

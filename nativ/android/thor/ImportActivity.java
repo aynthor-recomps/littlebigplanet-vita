@@ -49,7 +49,7 @@ public class ImportActivity extends Activity {
     private static volatile float progress;
     private static volatile long begun;   /* when the work on screen began */
     private boolean pack;   /* the published app */
-    private static final int ABI = 1;   /* recompiler/gamepack.h */
+    private static final int ABI = 2;   /* recompiler/gamepack.h */
     private int lang;   /* the words' language, and the game's as it starts: English until another is chosen here */
     private String tr(int what) { return Lang.tr(lang, what); }
     private void nextLang() { lang = (lang + 1) % Lang.NAMES.length; Lang.choose(this, lang); ask(null); }

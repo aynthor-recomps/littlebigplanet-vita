@@ -16,10 +16,13 @@ void window_thor_motion(int gyro, const float v[3], uint64_t ns);    /* (window.
 void overlay_set_away(int on);                                        /* (overlay.cpp: the app off the screen) */
 int overlay_thor_menu(void);                                         /* (overlay.cpp: Select + Start, how many times so far) */
 void overlay_set_paused(int on);                                      /* (overlay.cpp: the game held, its clock too) */
+void window_thor_trigger(int k, float v);                             /* (window.c: L2 / R2 as the app reads them) */
 
 JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_rearTouch(JNIEnv *env, jclass cls, jint id, jfloat x, jfloat y, jboolean down) {
 	(void)env; (void)cls; window_thor_rear_finger(id, x, y, down);
 }
+int window_thor_place(void);
+JNIEXPORT jint JNICALL Java_org_projectnativ_thor_ThorBridge_place(JNIEnv *env, jclass cls) { (void)env; (void)cls; return window_thor_place(); }
 JNIEXPORT jint JNICALL Java_org_projectnativ_thor_ThorBridge_getInt(JNIEnv *env, jclass cls, jstring key, jint def) {
 	(void)cls; const char *k = (*env)->GetStringUTFChars(env, key, 0); int v = settings_int(k, def); (*env)->ReleaseStringUTFChars(env, key, k); return v;
 }
@@ -59,4 +62,5 @@ JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_motion(JNIEnv *env,
 }
 /* the drawer open: the game holds still, as the desktop's menu does */
 JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setPaused(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; overlay_set_paused(on); }
+JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_trigger(JNIEnv *env, jclass cls, jint k, jfloat v) { (void)env; (void)cls; window_thor_trigger(k, v); }
 #endif
