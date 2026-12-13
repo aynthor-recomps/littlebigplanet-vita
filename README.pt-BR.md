@@ -22,7 +22,7 @@
 
 - [Baixar](#baixar)
 - [Como instalar](#como-instalar)
-- [Novidades da 1.6](#novidades-da-16)
+- [Novidades da 1.7](#novidades-da-17)
 - [O que é melhor que num emulador](#o-que-é-melhor-que-num-emulador)
 - [Modelos do AYN Thor](#modelos-do-ayn-thor)
 - [Controles](#controles)
@@ -155,22 +155,16 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 > [!WARNING]
 > O jogo convertido tem código da sua cópia: não o compartilhe.
 
-## Novidades da 1.6
+## Novidades da 1.7
 
 > [!IMPORTANT]
-> Vindo da 1.5.1: só instalar por cima, não precisa converter. Da 1.2 até a 1.5: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
+> Vindo da 1.5.1 ou da 1.6: só instalar por cima, não precisa converter. Da 1.2 até a 1.5: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
 
-- 🎛️ **Três botões na tela de baixo** no lugar de uma engrenagem: **Visual do touchpad**, **Truques** e **Configurações** (Geral, Imagem, Ajuda). No Black Piano e no Branco eles são cinza e discretos; no Automático pegam as cores da fase.
-- 🖼️ **Suas próprias imagens**: uma dentro do painel, outra em volta, símbolos do PlayStation ligados ou não, e a cor dos botões. As imagens ganham um tom do tema (mais escuras no Black Piano e no Automático, mais claras no Branco), para o painel continuar legível.
-- 🌙 **Liberar a Lua** (Truques): Minhas Fases e o modo de criação, sem terminar a história. Pergunta antes, porque fica no seu save para sempre.
-- ⌨️ **Dar nome a uma fase não trava mais**: abre um teclado na tela de baixo.
-- 🎤 **Sem a mensagem de "microfone ausente".**
-- 📺 **A TV dos tutoriais volta a passar** (ficava preta).
-- 🧶 **O brilho na tela de cima saiu**: os símbolos do painel continuam acendendo sob o dedo.
+- 🌍 **O planeta Comunidade abre** (primeiro passo): o próprio Thor responde ao jogo, então o menu inteiro funciona (Minha Fila, Níveis Legais, Escolhas da Equipe, Pesquisar, Mergulhar...), com o seu perfil e o seu planeta. **Nada vai para a internet e nada da PSN aparece.** Ele aparece quando a Lua já está liberada.
+- 🎛️ **A tela de baixo como era**: três botões, com o texto à esquerda deles de volta.
+- ⏩ **Pular a intro vem desligado**: ligue em Truques se preferir.
 
-<img src="docs/images/bottom-screen.jpg" alt="A tela de baixo: Automático no Pod, Black Piano, Branco e a página de Truques" width="70%">
-
-Novo e pouco testado por jogadores: a opção da Lua, o teclado e as imagens. Se algo parecer errado, [conte para a gente](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
+**Ainda em aberto:** publicar uma fase (o planeta fica em "Carregando"), trocar fases por arquivo, jogar junto no mesmo Wi-Fi, e a mensagem "Recent changes to your profile could not be saved" depois de jogar uma fase da Lua (o save é gravado mesmo assim). Se algo parecer errado, [conte para a gente](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
 ## O que é melhor que num emulador
 
@@ -181,11 +175,11 @@ Novo e pouco testado por jogadores: a opção da Lua, o teclado e as imagens. Se
 - 🔄 **Sensor de movimento**: as fases que pedem para inclinar o Vita usam o sensor do Thor. Prefere não girar? Segure **R2** e empurre um analógico. **L2 + R2** chacoalha.
 - 🔊 **Som limpo**, direto para o alto-falante do Thor.
 - ⏳ **Sem congelamentos longos**: os efeitos são preparados enquanto o jogo carrega e ficam guardados, então cada lugar faz isso uma vez. Se algo precisar esperar, aparece um cenário de papelão animado em vez de uma imagem parada.
-- ⏩ **Pular a intro e as falas**: direto para o jogo, e filmes e cenas terminam sozinhos.
+- ⏩ **Pular a intro e as falas** se quiser (Truques, desligado de fábrica): direto para o jogo, e filmes e cenas terminam sozinhos.
 - 🌍 **13 idiomas, textos e vozes**, trocados nas configurações, que mudam junto: inglês, francês, alemão, italiano, espanhol, português, holandês, russo, polonês, sueco, dinamarquês, norueguês e finlandês.
 - ⚙️ **Três botões na tela de baixo**: **Visual do touchpad** (símbolos, suas imagens, a cor dos botões), **Truques** (pular a intro, pular as falas, desbloquear todos os níveis, liberar a Lua) e **Configurações**: **Geral** (idioma, volume, tema, vibração, sensor de movimento), **Imagem** (resolução, nitidez, 60 fps, mostrar FPS) e **Ajuda**.
 - 🧪 **60 fps (experimental)**, desligado de fábrica: o jogo continua a 30, e o Thor cria um quadro no meio. Fica mais liso, mas os botões respondem um pouco depois e gasta mais bateria.
-- 🧵 **Direto para o jogo**: sem login e sem online.
+- 🧵 **Direto para o jogo**: sem login e nada online. A Comunidade é respondida pelo próprio Thor.
 
 <img src="docs/images/loading.jpg" alt="A tela de carregamento: um cenário artesanal de papelão" width="60%">
 

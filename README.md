@@ -22,7 +22,7 @@
 
 - [Download](#download)
 - [How to install](#how-to-install)
-- [New in 1.6](#new-in-16)
+- [New in 1.7](#new-in-17)
 - [What's better than an emulator](#whats-better-than-an-emulator)
 - [AYN Thor models](#ayn-thor-models)
 - [Controls](#controls)
@@ -155,22 +155,16 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 > [!WARNING]
 > The converted game holds code from your copy: keep it to yourself.
 
-## New in 1.6
+## New in 1.7
 
 > [!IMPORTANT]
-> Coming from 1.5.1: just install over it, nothing to convert. From 1.2 to 1.5: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
+> Coming from 1.5.1 or 1.6: just install over it, nothing to convert. From 1.2 to 1.5: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
 
-- 🎛️ **Three buttons on the bottom screen** instead of one cog: **Touch pad look**, **Tweaks** and **Settings** (General, Picture, Help). On Black Piano and White they are quiet grey; on Automatic they take the level's colours.
-- 🖼️ **Your own pictures**: one inside the pad, one around it, PlayStation shapes on or off, and the buttons' colour. Pictures are toned to the theme (darker on Black Piano and Automatic, lighter on White), so the pad still reads.
-- 🌙 **Unlock the Moon** (Tweaks): My Levels and create mode, without finishing the story. It asks first, because it goes into your save for good.
-- ⌨️ **Naming a level no longer gets stuck**: a keyboard opens on the bottom screen.
-- 🎤 **No more "microphone missing" message.**
-- 📺 **The tutorials' TV plays again** (it was black).
-- 🧶 **The glow on the top screen is gone**: the pad's shapes still light up under your finger.
+- 🌍 **The Community planet opens** (first step): the Thor itself answers the game, so the whole menu works (My Queue, Cool Levels, Team Picks, Search, Dive In...), with your profile and your earth. **Nothing goes to the internet, nothing of PSN shows.** It shows once the moon is open.
+- 🎛️ **The bottom screen as it was**: three buttons, with the text on their left back.
+- ⏩ **Skip the intro is off by default**: turn it on in Tweaks if you like.
 
-<img src="docs/images/bottom-screen.jpg" alt="The bottom screen: Automatic in the Pod, Black Piano, White, and the Tweaks page" width="70%">
-
-New and little tried by players: the moon option, the keyboard and the pictures. If something looks or feels wrong, please [tell us](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
+**Still open:** publishing a level (the earth stays on "Loading"), sharing levels by file, playing together on the same Wi-Fi, and the message "Recent changes to your profile could not be saved" after playing a moon level (the save is written anyway). If something looks or feels wrong, please [tell us](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
 ## What's better than an emulator
 
@@ -181,11 +175,11 @@ New and little tried by players: the moon option, the keyboard and the pictures.
 - 🔄 **Motion sensor**: levels that tilt the Vita use the Thor's own. Rather not turn it? Hold **R2** and push a stick. **L2 + R2** shakes.
 - 🔊 **Clean sound**, straight to the Thor's speaker.
 - ⏳ **No long freezes**: effects are prepared while the game loads, and kept, so each place does it once. If something must wait, an animated cardboard scene shows instead of a frozen picture.
-- ⏩ **Skip the intro and the talking**: straight to the game, and films and cutscenes end by themselves.
+- ⏩ **Skip the intro and the talking** if you want (Tweaks, off by default): straight to the game, and films and cutscenes end by themselves.
 - 🌍 **13 languages, text and voices**, changed in the settings, which follow them too: English, French, German, Italian, Spanish, Portuguese, Dutch, Russian, Polish, Swedish, Danish, Norwegian and Finnish.
 - ⚙️ **Three buttons on the bottom screen**: **Touch pad look** (shapes, your pictures, the buttons' colour), **Tweaks** (skip the intro, skip the talking, unlock every level, unlock the Moon) and **Settings**: **General** (language, volume, theme, buzz, motion sensor), **Picture** (resolution, sharpness, 60 fps, show FPS) and **Help**.
 - 🧪 **60 fps (experimental)**, off by default: the game still runs at 30, and the Thor makes a frame in between. Smoother, but buttons respond a little later and it uses more battery.
-- 🧵 **Straight to playing**: no sign-in, no online.
+- 🧵 **Straight to playing**: no sign-in, nothing online. The Community is answered by the Thor itself.
 
 <img src="docs/images/loading.jpg" alt="The loading picture: a handmade cardboard scene" width="60%">
 

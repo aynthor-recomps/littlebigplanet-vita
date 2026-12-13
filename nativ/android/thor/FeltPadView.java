@@ -28,6 +28,7 @@ public class FeltPadView extends View {
     private float btnX, btnY, btnR;   /* the settings button (the rightmost), the row's height and the buttons' size */
     private final float[] bx = new float[3];   /* the bottom row, left to right: the touch pad's look, the tweaks, the settings */
     private static final int[] ICONS = {Craft.ICON_PAD, Craft.ICON_TWEAKS, Craft.ICON_COG};
+    private static final int[] OPENS = {2, 3, 0};   /* (the page each opens: PAGE_LOOK, PAGE_TWEAKS, the settings) */
     private int btnDown = -1;   /* the one being pressed */
     private final float[] fx = new float[MAX], fy = new float[MAX];
     private final boolean[] fdown = new boolean[MAX];
@@ -46,7 +47,31 @@ public class FeltPadView extends View {
     private final RectF restart = new RectF();
     private int page, entry;   /* what the drawer shows: 0 the settings' tabs, PAGE_LANG the languages, PAGE_LOOK the touch pad's look,
                                 * PAGE_TWEAKS the game's tweaks; and the one its button opened (Back from there closes it) */
-    private static final int PAGE_LANG = 1, PAGE_LOOK = 2, PAGE_TWEAKS = 3;
+    private static final int PAGE_LANG = 1, PAGE_LOOK = 2, PAGE_TWEAKS = 3, PAGE_COMMUNITY = 4, PAGE_ADJUST = 5, PAGE_COLOR = 6;
+    /* the touch pad's look, further in: a picture being placed (PAGE_ADJUST: "pad" or "board", the screen as it will look,
+     * moved with a finger and zoomed with two), the one asked of the system's picker, and the buttons' colour (PAGE_COLOR) */
+    private static String pickedFor;
+    /* the picture being placed: which ("pad" / "board"), its frame as it moves, and whether it's a new one still waiting in
+     * thor_<which>.new.jpg (the tick keeps it, the cross drops it and puts the old one back). Static: the system's picker on
+     * the top screen makes this screen again. */
+    private static String adjusting; private static float[] adjF; private static boolean adjNew;
+    /* The system's pickers (a picture, a level, the report) open on the top screen, the app leaves the front and this screen
+     * is made again when it's back: the page it was on, opened again there, and what the picker came to told to the new one */
+    private static int reopen = -1, reopenEntry;
+    private void remember() { reopen = page; reopenEntry = entry; }
+    private float[] boardFrame = {1, .5f, .5f, 0};
+    private float cogHue, cogTone = .5f;
+    private int slide;   /* the colour's rainbow (1) or its light (2) under the finger */
+    private String reportSaid;   /* what the crash report came to */
+    /* the Community page: the levels on this Thor (Community.java), a few at a time, and what the last import or export came to */
+    private java.util.List<Community.Level> levels = new java.util.ArrayList<>();
+    private int levelsAt; private String levelsSaid; private static boolean saving;
+    private final java.util.function.Consumer<String> levelsBack = said -> {
+        levelsSaid = said == null ? tr(Lang.DIDNT_WORK) : said.equals("!") ? tr(Lang.NOT_LEVEL) : String.format(tr(saving ? Lang.SAVED : Lang.IMPORTED), said.substring(1));
+        loadLevels(); invalidate();
+    };
+    private void loadLevels() { levels = Community.list(getContext()); if (levelsAt >= levels.size()) levelsAt = 0; }
+    private int levelRows() { return levels.size() > 4 ? 3 : 4; }   /* (more than four: three and a row for the next ones) */
     private boolean asking;   /* "Unlock the Moon?" over the tweaks */
     private final RectF askYes = new RectF(), askNo = new RectF();
     private Bitmap boardPic;   /* the player's own picture around the pad (null: the theme's board) */
@@ -70,15 +95,44 @@ public class FeltPadView extends View {
     /* the touch pad's look as the player left it: shapes, button colour, name, pictures */
     private void look() {
         Craft.SYMBOLS = prefs.getBoolean("pad_symbols", true);
-        int ci = prefs.getInt("cog_color", 0); Craft.COG = ci > 0 && ci < Craft.COGS.length ? Craft.COGS[ci] : 0;
+        if (prefs.contains("cog_rgb")) Craft.COG = prefs.getInt("cog_rgb", 0);
+        else { int ci = prefs.getInt("cog_color", 0); Craft.COG = ci == 10 ? 0xFF26262B : ci > 0 && ci < 10 ? Craft.COGS[ci] : 0; }   /* (1.6 kept a place in its list) */
+        cogHue = prefs.getFloat("cog_h", hueOf(Craft.COG)); cogTone = prefs.getFloat("cog_t", .5f);
         Craft.PAD_PIC = picture("pad"); boardPic = picture("board");
+        Craft.PAD_FRAME = frame("pad"); boardFrame = frame("board");
+        if (adjusting != null) {   /* (being placed: the new picture if there is one, and the frame as it is now) */
+            Bitmap nb = adjNew ? picture(adjusting + ".new") : null;
+            if (adjNew && nb == null) { adjusting = null; adjNew = false; return; }
+            if ("pad".equals(adjusting)) { if (nb != null) Craft.PAD_PIC = nb; Craft.PAD_FRAME = adjF; } else { if (nb != null) boardPic = nb; boardFrame = adjF; }
+        }
     }
+    private float[] frame(String which) { return new float[] {prefs.getFloat("pic_" + which + "_z", 1), prefs.getFloat("pic_" + which + "_x", .5f), prefs.getFloat("pic_" + which + "_y", .5f), prefs.getFloat("pic_" + which + "_r", 0)}; }
+    private void keepFrame(String which, float[] f) { prefs.edit().putFloat("pic_" + which + "_z", f[0]).putFloat("pic_" + which + "_x", f[1]).putFloat("pic_" + which + "_y", f[2]).putFloat("pic_" + which + "_r", f[3]).apply(); }
+    private void forgetFrame(String which) { prefs.edit().remove("pic_" + which + "_z").remove("pic_" + which + "_x").remove("pic_" + which + "_y").remove("pic_" + which + "_r").apply(); }
     private java.io.File pictureFile(String which) { return new java.io.File(getContext().getFilesDir(), "thor_" + which + ".jpg"); }
     private Bitmap picture(String which) {
         java.io.File f = pictureFile(which); if (!f.isFile()) return null;
         try { return android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath()); } catch (Throwable e) { return null; }
     }
-    private final Runnable pictureIn = new Runnable() { @Override public void run() { look(); drawBoard(); } };
+    /* a picture just chosen (NativActivity left it in thor_<which>.new.jpg): straight to placing it, in the middle */
+    private final Runnable pictureIn = new Runnable() { @Override public void run() {
+        String w = pickedFor; pickedFor = null;
+        if (w != null && pictureFile(w + ".new").isFile()) { if (!drawer) openDrawer(true, PAGE_LOOK); startAdjust(w, true); }
+        else look();
+        drawBoard();
+    } };
+    private void startAdjust(String which, boolean fresh) {
+        adjusting = which; adjNew = fresh; adjF = fresh ? new float[] {1, .5f, .5f, 0} : frame(which);
+        look(); page = PAGE_ADJUST; drawBoard();
+    }
+    private void endAdjust(boolean keep) {
+        String w = adjusting; if (w == null) return;
+        if (keep) {
+            if (adjNew) { java.io.File f = pictureFile(w); f.delete(); pictureFile(w + ".new").renameTo(f); }
+            keepFrame(w, adjF);
+        } else pictureFile(w + ".new").delete();
+        adjusting = null; adjNew = false; look(); drawBoard(); page = PAGE_LOOK;
+    }
     private void palette() {
         if (theme == Craft.THEME_PIANO) Craft.palette(Craft.PIANO, true);
         else if (theme == Craft.THEME_WHITE) Craft.palette(Craft.WHITE, true);
@@ -96,7 +150,7 @@ public class FeltPadView extends View {
         btnR = 34 * k.dp;
         pad.set(m, m, w - m, h - m - btnR * 2 - 10 * k.dp);
         btnX = w - m - btnR - 6 * k.dp; btnY = h - m - btnR + 2 * k.dp;
-        for (int i = 0; i < 3; i++) bx[i] = btnX - (2 - i) * (btnR * 2 + 16 * k.dp);
+        for (int i = 0; i < bx.length; i++) bx[i] = btnX - (bx.length - 1 - i) * (btnR * 2 + 16 * k.dp);
         board = old = null; drawBoard();
         float top = m + 34 * k.dp, gap = 10 * k.dp, bottom = btnY - btnR - 12 * k.dp, th = 46 * k.dp, rows = m + th + gap + 2 * k.dp, rh = (bottom - rows - gap * 4) / 5;
         float in = 4 * k.dp, tw = (w - 2 * m - in * (tabs.length + 1)) / tabs.length;   /* (the tabs: one bar, a piece each) */
@@ -110,19 +164,24 @@ public class FeltPadView extends View {
         restart.set(m + 6 * k.dp, btnY - 24 * k.dp, m + 206 * k.dp, btnY + 24 * k.dp);
         float aw = Math.min(w - 2 * m, 560 * k.dp), bw = (aw - 3 * gap) / 2, by = h * .44f + h * .24f - 70 * k.dp;
         askNo.set(w / 2f - aw / 2 + gap, by, w / 2f - aw / 2 + gap + bw, by + 50 * k.dp); askYes.set(askNo.right + gap, by, askNo.right + gap + bw, by + 50 * k.dp);
+        float left = (w - btnX) + btnR + 18 * k.dp, right = btnX - btnR - 18 * k.dp, tw2 = Math.min(190 * k.dp, (right - left - gap) / 2), mid = (left + right) / 2;
+        adjRemove.set(mid - gap / 2 - tw2, btnY - 22 * k.dp, mid - gap / 2, btnY + 22 * k.dp); adjPick.set(mid + gap / 2, btnY - 22 * k.dp, mid + gap / 2 + tw2, btnY + 22 * k.dp);
     }
+    private final RectF adjPick = new RectF(), adjRemove = new RectF();
 
     /* the board, in the palette as it is now; the one before it fading out over 1.1 s */
     private void drawBoard() {
         int w = getWidth(), h = getHeight(); if (w <= 0 || h <= 0) return;
         Bitmap b = old != null && old.getWidth() == w && old.getHeight() == h ? old : Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         old = board; fadeAt = old != null ? SystemClock.uptimeMillis() : 0;
-        Canvas c = new Canvas(b);
-        k.cardboard(c, w, h);
-        if (boardPic != null) { RectF all = new RectF(0, 0, w, h); k.cover(c, boardPic, all); k.shade(c, all, 0, .45f); }
-        k.felt(c, pad, 26 * k.dp);
+        paintBoard(new Canvas(b), w, h);
         board = b;
         invalidate();
+    }
+    private void paintBoard(Canvas c, int w, int h) {
+        k.cardboard(c, w, h);
+        if (boardPic != null) { RectF all = new RectF(0, 0, w, h); k.cover(c, boardPic, all, boardFrame); k.shade(c, all, 0, .45f); }
+        k.felt(c, pad, 26 * k.dp);
     }
     private void setTheme(int t) {
         theme = t; prefs.edit().putInt("theme", t).apply(); mood = null; cols = null; pending = 0;
@@ -189,7 +248,7 @@ public class FeltPadView extends View {
             float t = (SystemClock.uptimeMillis() - fadeAt) / 1100f;
             if (t < 1) { fadePaint.setAlpha(Math.round(255 * (1 - t))); c.drawBitmap(old, 0, 0, fadePaint); postInvalidateOnAnimation(); } else fadeAt = 0;
         }
-        if (!drawer && kbSeq < 0) for (int b = 0; b < 3; b++) k.button(c, bx[b], btnY, btnR, btnDown == b, false, ICONS[b]);
+        if (!drawer && kbSeq < 0) for (int b = 0; b < bx.length; b++) k.button(c, bx[b], btnY, btnR, btnDown == b, false, ICONS[b]);
         if (!drawer && kbSeq < 0) drawCaption(c);
         long now = SystemClock.uptimeMillis(); float dt = drawn == 0 ? 16 : Math.min(48, now - drawn); drawn = now;
         boolean anim = false;
@@ -208,6 +267,7 @@ public class FeltPadView extends View {
     /* left of the buttons, quietly: what the pad is, how to reach the settings from the controller, and the app's version */
     private String version;
     private void drawCaption(Canvas c) {
+        if (!prefs.getBoolean("pad_label", true)) return;   /* (the player turned it off: Touch pad look) */
         if (version == null) try { version = "v" + getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0).versionName; } catch (Exception e) { version = ""; }
         float x = pad.left + 6 * k.dp, room = bx[0] - btnR - 14 * k.dp - x; if (room < 80 * k.dp) return;
         String one = tr(Lang.PAD); one = one.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + one.substring(1);
@@ -223,9 +283,11 @@ public class FeltPadView extends View {
     }
     private final android.graphics.Paint fadePaint = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
     private void drawDrawer(Canvas c) {
+        if (adjusting != null && page != PAGE_ADJUST) endAdjust(false);   /* (left another way: Select + Start) */
+        if (page == PAGE_ADJUST) { drawAdjust(c); return; }
         c.drawColor(Craft.BG);
         k.text.setColor(Craft.LABEL); k.text.setTextSize(22 * k.dp); k.text.setTextAlign(android.graphics.Paint.Align.LEFT);
-        if (page == PAGE_LOOK || page == PAGE_TWEAKS) c.drawText(tr(page == PAGE_LOOK ? Lang.PAD_LOOK : Lang.TAB_MORE), tags[0].left + 4 * k.dp, k.middle(tabBar.centerY()), k.text);
+        if (page == PAGE_LOOK || page == PAGE_TWEAKS || page == PAGE_COMMUNITY || page == PAGE_COLOR) c.drawText(tr(page == PAGE_LOOK ? Lang.PAD_LOOK : page == PAGE_TWEAKS ? Lang.TAB_MORE : page == PAGE_COLOR ? Lang.COG : Lang.COMMUNITY), tags[0].left + 4 * k.dp, k.middle(tabBar.centerY()), k.text);
         else if (page == PAGE_LANG) {
             c.drawText(tr(Lang.LANGUAGE), tags[0].left + 4 * k.dp, langs[0].top - 14 * k.dp, k.text);
             float title = k.text.measureText(tr(Lang.LANGUAGE));   /* (the game asks for its language once, as it starts) */
@@ -239,15 +301,17 @@ public class FeltPadView extends View {
         if (page == PAGE_LANG) for (int i = 0; i < langs.length; i++) k.pick(c, langs[i], drawerPress == i, lang == i, Lang.NAMES[i]);
         else if (page == PAGE_LOOK) {   /* the touch pad: its shapes, the player's pictures, the buttons' colour */
             row(c, 0, tr(Lang.SYMBOLS), tr(Lang.SYMBOLS_NOTE), null, Craft.SYMBOLS ? 1 : 0);
-            row(c, 1, tr(Lang.PAD_PIC), tr(Lang.PAD_PIC_NOTE), tr(Craft.PAD_PIC != null ? Lang.REMOVE : Lang.CHOOSE_PIC), -1);
-            row(c, 2, tr(Lang.BOARD_PIC), tr(Lang.BOARD_PIC_NOTE), tr(boardPic != null ? Lang.REMOVE : Lang.CHOOSE_PIC), -1);
+            row(c, 1, tr(Lang.PAD_PIC), tr(Lang.PAD_PIC_NOTE), tr(Craft.PAD_PIC != null ? Lang.ADJUST : Lang.CHOOSE_PIC), -1);
+            row(c, 2, tr(Lang.BOARD_PIC), tr(Lang.BOARD_PIC_NOTE), tr(boardPic != null ? Lang.ADJUST : Lang.CHOOSE_PIC), -1);
             row(c, 3, tr(Lang.COG), tr(Lang.COG_NOTE), Craft.COG != 0 ? "      " : tr(Lang.THEME), -1);
+            row(c, 4, tr(Lang.PAD_NAME), tr(Lang.PAD_NAME_NOTE), null, prefs.getBoolean("pad_label", true) ? 1 : 0);
             if (Craft.COG != 0) {   /* (the colour itself, in its pill) */
                 k.text.setTextSize(15 * k.dp); float pw = Math.max(50 * k.dp, k.text.measureText("      ") + 24 * k.dp), cx = tags[3].right - 16 * k.dp - pw / 2, cy = tags[3].centerY() + (drawerPress == 3 && !Craft.FLAT ? (Craft.POP ? 4 : 2) * k.dp : 0);
                 k.fill.setStyle(android.graphics.Paint.Style.FILL); k.fill.setColor(Craft.COG); c.drawCircle(cx, cy, 10 * k.dp, k.fill);
                 k.line.setPathEffect(null); k.line.setColor(Craft.INK); k.line.setAlpha(110); k.line.setStrokeWidth(1.2f * k.dp); c.drawCircle(cx, cy, 10 * k.dp, k.line); k.line.setAlpha(255);
             }
-        } else if (page == 0 && tab == 0) {   /* General: the Thor and this screen */
+        } else if (page == PAGE_COLOR) drawColors(c);
+        else if (page == 0 && tab == 0) {   /* General: the Thor and this screen */
             row(c, 0, tr(Lang.LANGUAGE), tr(lang != started ? Lang.LOSS : Lang.LANGUAGE_NOTE), Lang.NAMES[lang], -1);
             row(c, 1, tr(Lang.VOLUME), tr(Lang.VOLUME_NOTE), Math.round(ThorBridge.getFloat("volume", 1f) * 100) + "%", -1);
             k.row(c, tags[2], drawerPress == 2, tr(Lang.THEME), tr(themeName(theme)), null, -1, themeAt(theme));
@@ -258,11 +322,25 @@ public class FeltPadView extends View {
             row(c, 1, tr(Lang.SHARP), tr(Lang.SHARP_NOTE), sharpName(), -1);
             row(c, 2, tr(Lang.SMOOTH), tr(Lang.SMOOTH_NOTE), null, ThorBridge.getInt("frame_gen", 0));
             row(c, 3, tr(Lang.FPS), tr(Lang.FPS_NOTE), null, ThorBridge.fps() ? 1 : 0);
+        } else if (page == PAGE_COMMUNITY) {   /* the levels on this Thor: import one, export each */
+            row(c, 0, tr(Lang.IMPORT_LEVEL), levelsSaid != null ? levelsSaid : tr(Lang.IMPORT_NOTE), tr(Lang.CHOOSE_PIC), -1);
+            if (levels.isEmpty()) {
+                k.text.setTextAlign(android.graphics.Paint.Align.CENTER); k.text.setColor(Craft.LABEL); k.fit(tr(Lang.NO_LEVELS), 16 * k.dp, tags[1].width() - 24 * k.dp);
+                c.drawText(tr(Lang.NO_LEVELS), tags[1].centerX(), k.middle(tags[2].centerY()), k.text);
+            }
+            final int rows = levelRows();
+            for (int i = 0; i < rows && levelsAt + i < levels.size(); i++) {
+                Community.Level l = levels.get(levelsAt + i);
+                String when = android.text.format.DateFormat.getDateFormat(getContext()).format(new java.util.Date(l.time < 100000000000L ? l.time * 1000 : l.time));
+                row(c, 1 + i, l.name.isEmpty() ? "#" + l.id : l.name, (l.author.isEmpty() ? "" : String.format(tr(Lang.LEVEL_BY), l.author) + "  \u00b7  ") + when, tr(Lang.EXPORT), -1);
+            }
+            if (levels.size() > 4) row(c, 4, tr(Lang.MORE_LEVELS), (levelsAt / 3 + 1) + " / " + ((levels.size() + 2) / 3), "\u203a", -1);
         } else if (page == PAGE_TWEAKS) {   /* Tweaks: what changes the game itself (packs/PCSF00021/hooks.c) */
-            row(c, 0, tr(Lang.SKIP_INTRO), tr(Lang.SKIP_INTRO_NOTE), null, ThorBridge.getInt("thor_skip_intro", 1));
+            row(c, 0, tr(Lang.SKIP_INTRO), tr(Lang.SKIP_INTRO_NOTE), null, ThorBridge.getInt("thor_skip_intro", 0));
             row(c, 1, tr(Lang.SKIP), tr(Lang.SKIP_NOTE), null, ThorBridge.getInt("thor_skip", 0));
             row(c, 2, tr(Lang.UNLOCK), tr(Lang.UNLOCK_NOTE), null, ThorBridge.getInt("thor_unlock_all", 0));
             row(c, 3, tr(Lang.MOON), tr(Lang.MOON_NOTE), tr(ThorBridge.getInt("thor_moon", 0) != 0 ? Lang.UNLOCKED : Lang.UNLOCK_IT), -1);
+            row(c, 4, tr(Lang.CRASH_REPORT), reportSaid != null ? reportSaid : tr(Lang.CRASH_NOTE), tr(Lang.SAVE), -1);
         } else if (page == 0) {   /* Help (L2 and R2 are always on: nothing to switch here, only what they do) */
             k.helpCard(c, helps[0], 0, "L2", null, tr(Lang.H_L2), tr(Lang.H_L2_A), tr(Lang.H_L2_B));
             k.helpCard(c, helps[1], 0, "R2", null, tr(Lang.H_TILT), tr(Lang.H_TILT_A), tr(Lang.H_TILT_B));
@@ -372,7 +450,7 @@ public class FeltPadView extends View {
         switch (a) {
             case MotionEvent.ACTION_DOWN: case MotionEvent.ACTION_POINTER_DOWN: {
                 float x = e.getX(idx), y = e.getY(idx);
-                for (int b = 0; b < 3; b++) if (Math.hypot(x - bx[b], y - btnY) < btnR * 1.25f) { btnDown = b; invalidate(); return true; }
+                for (int b = 0; b < bx.length; b++) if (Math.hypot(x - bx[b], y - btnY) < btnR * 1.25f) { btnDown = b; invalidate(); return true; }
                 if (!pad.contains(x, y)) return true;
                 int s = slot(-1); if (s < 0) return true;
                 fid[s] = e.getPointerId(idx); fdown[s] = true; fx[s] = x; fy[s] = y;
@@ -389,7 +467,7 @@ public class FeltPadView extends View {
             case MotionEvent.ACTION_UP: case MotionEvent.ACTION_POINTER_UP: case MotionEvent.ACTION_CANCEL: {
                 if (btnDown >= 0 && a != MotionEvent.ACTION_POINTER_UP) {
                     int b = btnDown; btnDown = -1;
-                    if (a == MotionEvent.ACTION_UP && Math.hypot(e.getX(idx) - bx[b], e.getY(idx) - btnY) < btnR * 1.5f) openDrawer(true, b == 0 ? PAGE_LOOK : b == 1 ? PAGE_TWEAKS : 0);
+                    if (a == MotionEvent.ACTION_UP && Math.hypot(e.getX(idx) - bx[b], e.getY(idx) - btnY) < btnR * 1.5f) openDrawer(true, OPENS[b]);
                 }
                 if (a == MotionEvent.ACTION_CANCEL) { for (int s = 0; s < MAX; s++) if (fdown[s]) { fdown[s] = false; send(s); fid[s] = -1; } break; }
                 int s = slot(e.getPointerId(idx));
@@ -410,8 +488,10 @@ public class FeltPadView extends View {
             else if (a == MotionEvent.ACTION_CANCEL) drawerPress = -1;
             invalidate(); return true;
         }
+        if (page == PAGE_ADJUST) return adjustTouch(e, a);
+        if (page == PAGE_COLOR && colorTouch(e, a, x, y)) { invalidate(); return true; }
         RectF[] rows = page == PAGE_LANG ? langs : tags;
-        int hit = -1; for (int i = 0; i < (page == PAGE_LANG ? rows.length : page == PAGE_LOOK ? 4 : page == PAGE_TWEAKS ? 4 : ROWS[tab]); i++) if (rows[i].contains(x, y)) hit = i;   /* (the Help cards aren't buttons) */
+        int hit = -1; for (int i = 0; i < (page == PAGE_LANG ? rows.length : page == PAGE_LOOK ? 5 : page == PAGE_TWEAKS ? 5 : page == PAGE_COLOR ? 0 : page == PAGE_COMMUNITY ? 1 + Math.min(levelRows(), Math.max(0, levels.size() - levelsAt)) + (levels.size() > 4 ? 1 : 0) : ROWS[tab]); i++) if (rows[i].contains(x, y)) hit = i;   /* (the Help cards aren't buttons) */
         if (lang != started && restart.contains(x, y)) hit = RESTART;
         if (page == 0) for (int i = 0; i < tabs.length; i++) if (tabs[i].contains(x, y)) hit = TAB + i;
         if (a == MotionEvent.ACTION_DOWN) drawerPress = hit;
@@ -421,8 +501,9 @@ public class FeltPadView extends View {
             else if (hit >= 0 && hit == drawerPress && page == PAGE_LANG) { lang = hit; ThorBridge.setString("game_language", Lang.KEYS[hit]); }
             else if (hit >= 0 && hit == drawerPress && page == PAGE_LOOK) chooseLook(hit);
             else if (hit >= 0 && hit == drawerPress && page == PAGE_TWEAKS) chooseTweak(hit);
+            else if (hit >= 0 && hit == drawerPress && page == PAGE_COMMUNITY) chooseLevel(hit);
             else if (hit >= 0 && hit == drawerPress) choose(hit);
-            else if (hit < 0 && y > btnY - btnR * 1.3f && x > btnX - 230 * k.dp) { if (page != entry) page = entry; else openDrawer(false, 0); }
+            else if (hit < 0 && y > btnY - btnR * 1.3f && x > btnX - 230 * k.dp) { if (page == PAGE_COLOR) page = PAGE_LOOK; else if (page != entry) page = entry; else openDrawer(false, 0); }
             drawerPress = -1;
         } else if (a == MotionEvent.ACTION_CANCEL) drawerPress = -1;
         invalidate();
@@ -449,13 +530,25 @@ public class FeltPadView extends View {
             case 13: ThorBridge.setFps(!ThorBridge.fps()); break;
         }
     }
+    /* the Community page: the first row imports, a level's row exports it, the last (with more than four) turns the page */
+    private void chooseLevel(int i) {
+        if (i == 0) { levelsSaid = null; saving = false; if (ThorBottom.importLevel != null) { remember(); ThorBottom.levelsChanged = levelsBack; ThorBottom.importLevel.run(); } return; }
+        if (levels.size() > 4 && i == 4) { levelsAt += 3; if (levelsAt >= levels.size()) levelsAt = 0; return; }
+        final int at = levelsAt + i - 1; if (at >= levels.size()) return;
+        Community.Level l = levels.get(at); levelsSaid = null;
+        if (ThorBottom.exportLevel != null) { saving = true; remember(); ThorBottom.levelsChanged = levelsBack; ThorBottom.exportLevel.accept(l.id, l.name.isEmpty() ? "level " + l.id : l.name); }
+    }
     /* the game's tweaks; the Moon asks first (it stays in the save) and, once unlocked, stays so */
     private void chooseTweak(int i) {
         switch (i) {
-            case 0: flip("thor_skip_intro", 1); break;
+            case 0: flip("thor_skip_intro", 0); break;
             case 1: flip("thor_skip", 0); break;
             case 2: flip("thor_unlock_all", 0); break;
             case 3: if (ThorBridge.getInt("thor_moon", 0) == 0) asking = true; break;
+            case 4:   /* the logs, and what Android says ended the game the last times, into a file the player picks (NativActivity) */
+                reportSaid = null;
+                if (ThorBottom.saveReport != null) { remember(); ThorBottom.reportDone = reportBack; ThorBottom.saveReport.run(); }
+                break;
         }
     }
     /* the touch pad's look: shapes on/off, a picture chosen (the system's picker on the top screen) or taken away, the
@@ -463,16 +556,217 @@ public class FeltPadView extends View {
     private void chooseLook(int i) {
         switch (i) {
             case 0: prefs.edit().putBoolean("pad_symbols", !Craft.SYMBOLS).apply(); break;
-            case 1: case 2: {
+            case 1: case 2: {   /* a picture: placed again (or changed, or taken away) on its own page; none yet: the picker */
                 String which = i == 1 ? "pad" : "board";
-                if ((i == 1 ? Craft.PAD_PIC : boardPic) != null) { pictureFile(which).delete(); break; }
-                if (ThorBottom.pickPicture != null) ThorBottom.pickPicture.accept(which);
+                if ((i == 1 ? Craft.PAD_PIC : boardPic) != null) { startAdjust(which, false); return; }
+                pick(which);
                 return;
             }
-            case 3: prefs.edit().putInt("cog_color", (prefs.getInt("cog_color", 0) + 1) % Craft.COGS.length).apply(); break;
+            case 3: page = PAGE_COLOR; return;
+            case 4: prefs.edit().putBoolean("pad_label", !prefs.getBoolean("pad_label", true)).apply(); break;
         }
         look(); drawBoard();
     }
+    private void pick(String which) { pickedFor = which; remember(); if (ThorBottom.pickPicture != null) ThorBottom.pickPicture.accept(which); }
+    private final java.util.function.Consumer<Boolean> reportBack = ok -> { reportSaid = tr(ok ? Lang.REPORT_SAVED : Lang.DIDNT_WORK); invalidate(); };
+
+    /* ---- placing a picture, as a gallery app does: the bottom screen as it will be, the picture's area in a white frame (the
+     * pad's alone, the rest dimmed), one finger moves it, two zoom and turn it (a turn near square snaps to it). The cross
+     * puts it back as it was, the tick keeps it; between them, choose another or take it away. */
+    private float lastX, lastY, pinchD, pinchZ, pinchA, pinchR;
+    private static final int ADJ_DONE = 400, ADJ_PICK = 401, ADJ_REMOVE = 402, ADJ_CANCEL = 403;
+    private Bitmap adjBitmap() { return "pad".equals(adjusting) ? Craft.PAD_PIC : boardPic; }
+    private RectF adjRect() { return "pad".equals(adjusting) ? pad : new RectF(0, 0, getWidth(), getHeight()); }
+    private float adjX(boolean ok) { return ok ? btnX : getWidth() - btnX; }
+    private void drawAdjust(Canvas c) {
+        if (adjusting == null || adjBitmap() == null || adjF == null) { adjusting = null; page = PAGE_LOOK; drawDrawer(c); return; }
+        paintBoard(c, getWidth(), getHeight());
+        boolean isPad = "pad".equals(adjusting); float in = 3 * k.dp;
+        if (isPad) {
+            c.save(); android.graphics.Path p = new android.graphics.Path(); p.addRoundRect(pad, 26 * k.dp, 26 * k.dp, android.graphics.Path.Direction.CW);
+            c.clipOutPath(p); c.drawColor(0xB0000000); c.restore();
+        } else { k.fill.setStyle(android.graphics.Paint.Style.FILL); k.fill.setColor(0x66000000); c.drawRoundRect(pad, 26 * k.dp, 26 * k.dp, k.fill); }
+        RectF fr = isPad ? new RectF(pad.left - in, pad.top - in, pad.right + in, pad.bottom + in) : new RectF(in, in, getWidth() - in, getHeight() - in);
+        k.line.setPathEffect(null); k.line.setColor(0xFFFFFFFF); k.line.setAlpha(235); k.line.setStrokeWidth(2.5f * k.dp);
+        c.drawRoundRect(fr, (isPad ? 26 : 8) * k.dp + in, (isPad ? 26 : 8) * k.dp + in, k.line); k.line.setAlpha(255);
+        String hint = tr(Lang.PLACE_HINT);
+        k.text.setTextAlign(android.graphics.Paint.Align.CENTER); k.fit(hint, 16 * k.dp, getWidth() - 120 * k.dp);
+        float hw = k.text.measureText(hint) + 40 * k.dp, hy = 22 * k.dp + 24 * k.dp;
+        k.fill.setStyle(android.graphics.Paint.Style.FILL); k.fill.setColor(0xC0000000);
+        c.drawRoundRect(getWidth() / 2f - hw / 2, hy - 20 * k.dp, getWidth() / 2f + hw / 2, hy + 20 * k.dp, 20 * k.dp, 20 * k.dp, k.fill);
+        k.text.setColor(0xFFFFFFFF); c.drawText(hint, getWidth() / 2f, k.middle(hy), k.text);
+        /* the cross and the tick, round, as a gallery's; the two words between them */
+        float r = btnR * .92f;
+        roundIcon(c, adjX(false), btnY, r, drawerPress == ADJ_CANCEL, false);
+        roundIcon(c, adjX(true), btnY, r, drawerPress == ADJ_DONE, true);
+        smallTag(c, adjPick, tr(Lang.CHOOSE_PIC), drawerPress == ADJ_PICK);
+        smallTag(c, adjRemove, tr(Lang.REMOVE), drawerPress == ADJ_REMOVE);
+    }
+    private void roundIcon(Canvas c, float cx, float cy, float r, boolean pressed, boolean ok) {
+        k.fill.setStyle(android.graphics.Paint.Style.FILL);
+        k.fill.setColor(0x55000000); c.drawCircle(cx, cy + 3 * k.dp, r, k.fill);
+        k.fill.setColor(ok ? (pressed ? 0xFFDADADF : 0xFFFFFFFF) : (pressed ? 0xF0303036 : 0xE01C1C20)); c.drawCircle(cx, cy, r, k.fill);
+        if (!ok) { k.line.setPathEffect(null); k.line.setColor(0x66FFFFFF); k.line.setStrokeWidth(1.2f * k.dp); c.drawCircle(cx, cy, r, k.line); }
+        k.line.setPathEffect(null); k.line.setColor(ok ? 0xFF111114 : 0xFFFFFFFF); k.line.setAlpha(255); k.line.setStrokeWidth(3.6f * k.dp);
+        k.line.setStrokeCap(android.graphics.Paint.Cap.ROUND); k.line.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        float a = r * .36f;
+        if (ok) { android.graphics.Path p = new android.graphics.Path(); p.moveTo(cx - a, cy + a * .05f); p.lineTo(cx - a * .25f, cy + a * .75f); p.lineTo(cx + a * 1.05f, cy - a * .7f); c.drawPath(p, k.line); }
+        else { c.drawLine(cx - a, cy - a, cx + a, cy + a, k.line); c.drawLine(cx - a, cy + a, cx + a, cy - a, k.line); }
+        k.line.setStrokeCap(android.graphics.Paint.Cap.BUTT);
+    }
+    private void smallTag(Canvas c, RectF r, String s, boolean pressed) {
+        k.fill.setStyle(android.graphics.Paint.Style.FILL); k.fill.setColor(pressed ? 0xF0303036 : 0xC8000000); c.drawRoundRect(r, r.height() / 2, r.height() / 2, k.fill);
+        k.line.setPathEffect(null); k.line.setColor(0x55FFFFFF); k.line.setStrokeWidth(1 * k.dp); c.drawRoundRect(r, r.height() / 2, r.height() / 2, k.line);
+        k.text.setTextAlign(android.graphics.Paint.Align.CENTER); k.text.setColor(0xFFFFFFFF); k.fit(s, 15 * k.dp, r.width() - 20 * k.dp); c.drawText(s, r.centerX(), k.middle(r.centerY()), k.text);
+    }
+    private int adjHit(float x, float y) {
+        float r = btnR * 1.15f;
+        if (Math.hypot(x - adjX(true), y - btnY) < r) return ADJ_DONE;
+        if (Math.hypot(x - adjX(false), y - btnY) < r) return ADJ_CANCEL;
+        return adjPick.contains(x, y) ? ADJ_PICK : adjRemove.contains(x, y) ? ADJ_REMOVE : -1;
+    }
+    private boolean adjustTouch(MotionEvent e, int a) {
+        Bitmap b = adjBitmap(); float[] f = adjF; if (b == null || f == null) { adjusting = null; page = PAGE_LOOK; invalidate(); return true; }
+        int n = e.getPointerCount();
+        float mx = 0, my = 0; int used = 0;   /* (the fingers' middle, leaving out one being lifted) */
+        for (int i = 0; i < n && used < 2; i++) { if (a == MotionEvent.ACTION_POINTER_UP && i == e.getActionIndex()) continue; mx += e.getX(i); my += e.getY(i); used++; }
+        if (used > 0) { mx /= used; my /= used; }
+        switch (a) {
+            case MotionEvent.ACTION_DOWN:
+                drawerPress = adjHit(e.getX(), e.getY()); lastX = mx; lastY = my; pinchD = 0; break;
+            case MotionEvent.ACTION_POINTER_DOWN: case MotionEvent.ACTION_POINTER_UP:
+                lastX = mx; lastY = my; pinchD = used >= 2 ? spread(e, a) : 0; pinchZ = f[0]; pinchA = angle(e, a); pinchR = f[3]; break;
+            case MotionEvent.ACTION_MOVE: {
+                if (drawerPress >= 0) break;
+                if (pinchD > 0 && used >= 2) {
+                    f[0] = Math.max(1, Math.min(5, pinchZ * spread(e, a) / pinchD));
+                    float d = angle(e, a) - pinchA; while (d > 180) d -= 360; while (d < -180) d += 360;
+                    float t = pinchR + d; while (t > 180) t -= 360; while (t <= -180) t += 360;
+                    float sq = Math.round(t / 90f) * 90f; if (Math.abs(t - sq) < 5) t = sq == -180 ? 180 : sq;
+                    f[3] = t;
+                }
+                RectF r = adjRect(), at = Craft.placed(b, r, f); float[] bx = Craft.box(r, f[3]);
+                double tr = Math.toRadians(f[3]); float dx = mx - lastX, dy = my - lastY;
+                float ix = (float) (dx * Math.cos(tr) + dy * Math.sin(tr)), iy = (float) (-dx * Math.sin(tr) + dy * Math.cos(tr));   /* (the move, as the turned picture sees it) */
+                float ow = at.width() - bx[0], oh = at.height() - bx[1];
+                if (ow > 1) f[1] = clamp(f[1] - ix / ow, 0, 1);
+                if (oh > 1) f[2] = clamp(f[2] - iy / oh, 0, 1);
+                lastX = mx; lastY = my; break;
+            }
+            case MotionEvent.ACTION_UP: {
+                int hit = adjHit(e.getX(), e.getY());
+                if (hit >= 0 && hit == drawerPress) {
+                    if (hit == ADJ_DONE) endAdjust(true);
+                    else if (hit == ADJ_CANCEL) endAdjust(false);
+                    else if (hit == ADJ_PICK) pick(adjusting);
+                    else { String w = adjusting; pictureFile(w).delete(); pictureFile(w + ".new").delete(); forgetFrame(w); adjusting = null; adjNew = false; look(); drawBoard(); page = PAGE_LOOK; }
+                }
+                drawerPress = -1; break;
+            }
+            case MotionEvent.ACTION_CANCEL: drawerPress = -1; break;
+        }
+        invalidate();
+        return true;
+    }
+    private static float spread(MotionEvent e, int a) {   /* how far apart the first two fingers still down are */
+        float[] p = two(e, a); return p == null ? 0 : (float) Math.max(1, Math.hypot(p[0] - p[2], p[1] - p[3]));
+    }
+    private static float angle(MotionEvent e, int a) {   /* the line between them, in degrees */
+        float[] p = two(e, a); return p == null ? 0 : (float) Math.toDegrees(Math.atan2(p[3] - p[1], p[2] - p[0]));
+    }
+    private static float[] two(MotionEvent e, int a) {
+        float[] p = new float[4]; int used = 0;
+        for (int i = 0; i < e.getPointerCount() && used < 2; i++) { if (a == MotionEvent.ACTION_POINTER_UP && i == e.getActionIndex()) continue; p[used * 2] = e.getX(i); p[used * 2 + 1] = e.getY(i); used++; }
+        return used < 2 ? null : p;
+    }
+
+    /* ---- the buttons' colour: how the bottom row looks with it, the theme's own or one of eleven, and any other from the
+     * rainbow and how light or deep it is */
+    private static int hueColor(float h, float t) {
+        int pure = android.graphics.Color.HSVToColor(new float[] {h, .78f, .93f});
+        return t < .5f ? Craft.mix(pure, 0xFFFFFFFF, (.5f - t) / .5f * .8f) : Craft.mix(pure, 0xFF000000, (t - .5f) / .5f * .78f);
+    }
+    private static float hueOf(int col) { float[] hsv = new float[3]; android.graphics.Color.colorToHSV(col, hsv); return hsv[0]; }
+    private void setCog(int col, float h, float t) {
+        Craft.COG = col; cogHue = h; cogTone = t;
+        prefs.edit().putInt("cog_rgb", col).putFloat("cog_h", h).putFloat("cog_t", t).apply();
+    }
+    /* where swatch i of row r (0, 1) is: the first row starts with the theme's own, twice as wide */
+    private static final int SW_ROW = 6;
+    private float swatchR(RectF r) { return Math.min(r.height() * .32f, 21 * k.dp); }
+    private float swatchX(RectF r, int i) { float u = (r.width() - 24 * k.dp) / SW_ROW; return r.left + 12 * k.dp + u * (i + .5f); }
+    private RectF bar(RectF r, boolean caption) { float y = caption ? r.bottom - 26 * k.dp : r.centerY(); return new RectF(r.left + 24 * k.dp, y - 8 * k.dp, r.right - 24 * k.dp, y + 8 * k.dp); }
+    private void drawColors(Canvas c) {
+        RectF pv = tags[0];   /* the bottom row as it will look, on the board */
+        k.fill.setStyle(android.graphics.Paint.Style.FILL); k.fill.setColor(Craft.CARDBOARD); c.drawRoundRect(pv, 14 * k.dp, 14 * k.dp, k.fill);
+        k.line.setPathEffect(null); k.line.setColor(Craft.PAPER_EDGE); k.line.setAlpha(255); k.line.setStrokeWidth(1 * k.dp); c.drawRoundRect(pv, 14 * k.dp, 14 * k.dp, k.line);
+        float br = Math.min(pv.height() * .40f, btnR), sp = br * 2 + 22 * k.dp;
+        for (int i = 0; i < ICONS.length; i++) k.button(c, pv.centerX() + (i - (ICONS.length - 1) / 2f) * sp, pv.centerY() - 2 * k.dp, br, false, false, ICONS[i]);
+        for (int row = 0; row < 2; row++) {
+            RectF r = tags[1 + row];
+            k.panel(c, r);
+            for (int i = 0; i < SW_ROW; i++) {
+                int idx = row * SW_ROW + i; if (idx >= Craft.COGS.length) break;
+                float sx = swatchX(r, i), sy = r.centerY(), sr = swatchR(r); int col = Craft.COGS[idx];
+                k.fill.setStyle(android.graphics.Paint.Style.FILL);
+                if (col == 0) {   /* the theme's own: its word in a pill */
+                    k.fill.setColor(Craft.FLAT ? Craft.OFF : Craft.RED); c.drawRoundRect(sx - sr * 1.5f, sy - sr, sx + sr * 1.5f, sy + sr, sr, sr, k.fill);
+                    k.text.setTextAlign(android.graphics.Paint.Align.CENTER); k.text.setColor(Craft.FLAT ? Craft.INK : 0xFFFFFFFF); k.fit(tr(Lang.COLOR_THEME), 14 * k.dp, sr * 2.6f);
+                    c.drawText(tr(Lang.COLOR_THEME), sx, k.middle(sy), k.text);
+                } else {
+                    k.fill.setColor(col); c.drawCircle(sx, sy, sr, k.fill);
+                    k.line.setColor(Craft.INK); k.line.setAlpha(60); k.line.setStrokeWidth(1 * k.dp); c.drawCircle(sx, sy, sr - .5f * k.dp, k.line); k.line.setAlpha(255);
+                }
+                if (col == Craft.COG) {
+                    k.line.setColor(Craft.INK); k.line.setStrokeWidth(2.2f * k.dp);
+                    if (col == 0) c.drawRoundRect(sx - sr * 1.5f - 5 * k.dp, sy - sr - 5 * k.dp, sx + sr * 1.5f + 5 * k.dp, sy + sr + 5 * k.dp, sr + 5 * k.dp, sr + 5 * k.dp, k.line);
+                    else c.drawCircle(sx, sy, sr + 5 * k.dp, k.line);
+                }
+            }
+        }
+        RectF r3 = tags[3], r4 = tags[4];
+        k.panel(c, r3); k.panel(c, r4);
+        k.text.setTextSize(22 * k.dp); float title = k.text.measureText(tr(Lang.COG));
+        k.text.setTextAlign(android.graphics.Paint.Align.RIGHT); k.text.setColor(Craft.LABEL); k.fit(tr(Lang.COLOR_ANY), 13.5f * k.dp, tags[0].width() - title - 30 * k.dp);
+        c.drawText(tr(Lang.COLOR_ANY), tags[0].right - 4 * k.dp, k.middle(tabBar.centerY()), k.text); k.text.setTextAlign(android.graphics.Paint.Align.CENTER);
+        RectF hb = bar(r3, false), tb = bar(r4, false);
+        int[] hues = new int[13]; for (int i = 0; i < 13; i++) hues[i] = hueColor(i * 30, .5f);
+        k.fill.setShader(new android.graphics.LinearGradient(hb.left, 0, hb.right, 0, hues, null, android.graphics.Shader.TileMode.CLAMP)); c.drawRoundRect(hb, 8 * k.dp, 8 * k.dp, k.fill);
+        k.fill.setShader(new android.graphics.LinearGradient(tb.left, 0, tb.right, 0, new int[] {hueColor(cogHue, 0), hueColor(cogHue, .5f), hueColor(cogHue, 1)}, null, android.graphics.Shader.TileMode.CLAMP)); c.drawRoundRect(tb, 8 * k.dp, 8 * k.dp, k.fill);
+        k.fill.setShader(null);
+        boolean mine = Craft.COG != 0 && Craft.COG == hueColor(cogHue, cogTone);   /* (a swatch chosen: the knobs only say where the rainbow is) */
+        knob(c, hb.left + hb.width() * cogHue / 360f, hb.centerY(), hueColor(cogHue, .5f), mine);
+        knob(c, tb.left + tb.width() * cogTone, tb.centerY(), hueColor(cogHue, cogTone), mine);
+    }
+    private void knob(Canvas c, float x, float y, int col, boolean on) {
+        k.fill.setStyle(android.graphics.Paint.Style.FILL);
+        if (!on) { k.line.setPathEffect(null); k.line.setColor(0xFFFFFFFF); k.line.setAlpha(200); k.line.setStrokeWidth(3 * k.dp); c.drawCircle(x, y, 13 * k.dp, k.line); k.line.setAlpha(255); return; }
+        k.fill.setColor(0x55000000); c.drawCircle(x, y + 2 * k.dp, 15 * k.dp, k.fill);
+        k.fill.setColor(0xFFFFFFFF); c.drawCircle(x, y, 15 * k.dp, k.fill);
+        k.fill.setColor(col); c.drawCircle(x, y, 11 * k.dp, k.fill);
+    }
+    /* a swatch on release; the two bars follow the finger as it slides */
+    private boolean colorTouch(MotionEvent e, int a, float x, float y) {
+        if (a == MotionEvent.ACTION_DOWN) slide = tags[3].contains(x, y) ? 1 : tags[4].contains(x, y) ? 2 : 0;
+        if (slide != 0) {
+            RectF b = bar(slide == 1 ? tags[3] : tags[4], false); float t = clamp((x - b.left) / b.width(), 0, 1);
+            if (slide == 1) setCog(hueColor(t * 360, cogTone), t * 360, cogTone); else setCog(hueColor(cogHue, t), cogHue, t);
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) slide = 0;
+            return true;
+        }
+        int row = tags[1].contains(x, y) ? 0 : tags[2].contains(x, y) ? 1 : -1;
+        if (row < 0) return false;
+        if (a == MotionEvent.ACTION_DOWN) drawerPress = 1 + row;
+        else if (a == MotionEvent.ACTION_UP) {
+            if (drawerPress == 1 + row) {
+                float u = (tags[1].width() - 24 * k.dp) / SW_ROW; int i = Math.max(0, Math.min(SW_ROW - 1, (int) ((x - tags[1].left - 12 * k.dp) / u))), idx = row * SW_ROW + i;
+                if (idx < Craft.COGS.length) { int col = Craft.COGS[idx]; setCog(col, col == 0 ? cogHue : hueOf(col), .5f); }
+            }
+            drawerPress = -1;
+        }
+        return true;
+    }
+
     private String tiltName() {
         float g = ThorBridge.getFloat("gyro_gain", 1f); return (g == Math.round(g) ? String.valueOf(Math.round(g)) : String.valueOf(g)) + "x";
     }
@@ -493,7 +787,9 @@ public class FeltPadView extends View {
     }
 
     private void openDrawer(boolean open, int to) {
+        if (!open && adjusting != null) endAdjust(false);
         drawer = open; page = entry = open ? to : 0; asking = false;
+        if (open && to == PAGE_COMMUNITY) { levelsSaid = null; loadLevels(); }
         if (open) for (int s = 0; s < MAX; s++) { if (fdown[s]) { fdown[s] = false; send(s); fid[s] = -1; } fa[s] = 0; }
         ThorBridge.setPaused(open);
         invalidate();
@@ -521,7 +817,12 @@ public class FeltPadView extends View {
         }
         postDelayed(this, 80);
     } };
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); ThorBottom.pictureChanged = pictureIn; post(menuPoll); if (theme == Craft.THEME_ADAPTIVE) post(lookUp); }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow(); ThorBottom.pictureChanged = pictureIn; post(menuPoll); if (theme == Craft.THEME_ADAPTIVE) post(lookUp);
+        if (ThorBottom.levelsChanged != null) ThorBottom.levelsChanged = levelsBack;
+        if (ThorBottom.reportDone != null) ThorBottom.reportDone = reportBack;
+        if (reopen >= 0) { int p = reopen; reopen = -1; openDrawer(true, reopenEntry); page = p; if (p == PAGE_COMMUNITY || reopenEntry == PAGE_COMMUNITY) loadLevels(); }
+    }
     @Override protected void onDetachedFromWindow() { if (ThorBottom.pictureChanged == pictureIn) ThorBottom.pictureChanged = null; removeCallbacks(menuPoll); removeCallbacks(lookUp); super.onDetachedFromWindow(); }
 
     private int slot(int pointer) {

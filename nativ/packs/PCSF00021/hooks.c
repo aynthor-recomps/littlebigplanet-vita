@@ -2,6 +2,7 @@
  * (thor_skip): films end as they start and cutscenes are cancelled, through the game's own ways out of them. The addresses
  * are the 1.22 update's (pack.toml's HOOKS and IHOOKS for that version). */
 #include "hooks.h"
+int net_online(void);
 
 #ifdef RECOMP_GAMEPACK   /* (the game's code is a library of its own: by address) */
 #define GAME_FN(a) static void fn_##a(Cpu *c) { GuestFn f = recomp_lookup(0x##a##u); if (f) f(c); }
@@ -62,10 +63,17 @@ static void unlock_levels(Cpu *c) {
 	if (now < next) return;
 	next = now + 60;
 	ul_load();
-	const int on = settings_int("thor_unlock_all", 0), moon = settings_int("thor_moon", 0);
-	if (!on && !ul_n && !moon && !getenv("RECOMP_LBP_DUMP")) return;
+	const int on = settings_int("thor_unlock_all", 0), moon = settings_int("thor_moon", 0), net = net_online();
+	if (!on && !ul_n && !moon && !net && !getenv("RECOMP_LBP_DUMP")) return;
 	Cpu k = *c; fn_811603d2(c); const uint32_t g = c->r[0]; { uint32_t stop = c->stop; *c = k; c->stop = stop; }
 	const uint32_t me = g ? RD32(g) : 0, a = me ? RD32(me + 0x230) : 0, n = me ? RD32(me + 0x234) : 0, game = RD32(0x818ff2ecu);
+	/* The Community on this Thor (server.c) with the Community planet already open (COMMUNITY 0x8): NETWORK_PLAY 0x40 too,
+	 * which a Vita got the first time it played online -- without it the moon's Publish stays greyed (IsPublishingDisabled,
+	 * fn_81246a36 -> fn_812fe9cc) and a save that only ever played offline never gets it. Added, never taken away. */
+	if (net && me && (RD32(me + 0x344) & 0x8) && !(RD32(me + 0x344) & 0x40)) {
+		WR32(me + 0x344, RD32(me + 0x344) | 0x40); WR8(me + 0x3f, RD8(me + 0x3f) | 1);
+		fprintf(stderr, "    lbp: network play opened (progression flags 0x%x)\n", RD32(me + 0x344));
+	}
 	/* "Unlock the Moon" (thor_moon), asked once and for good: the player's progression flags (Profile's
 	 * ELBP2GameProgressionFlags, a mask at +0x344 of the player state, set the way fn_811902c2 sets them: the state marked
 	 * changed, +0x3f bit 0, so the game saves it) get the ones the story would give: ME 0x4 and COMMUNITY 0x8 -- the Pod
@@ -124,12 +132,12 @@ static void unlock_levels(Cpu *c) {
  * that answer; yes fades the film out. Its caller's return address (pushed under eight VFP words and two of locals) tells a
  * film that fills the screen (fn_8101f6b8, fn_8101f8a0) from a screen standing in a level (fn_8137e716), which plays on. */
 /*
- * The game's intro ("Skip the game's intro", thor_skip_intro, on by default): the film fn_8100667a plays once at boot
+ * The game's intro ("Skip the game's intro", thor_skip_intro, off by default: the player turns it on): the film fn_8100667a plays once at boot
  * (fn_8101f6b8 called from 0x8100691e, film 0x136b84) and the same film fn_810058aa replays after 900 idle frames
  * (0x81005c98 / 0x81005cb6), told apart by fn_8101f6b8's own return address (its frame: 0x24 of locals over 7 pushed
  * registers, above fn_8101f266's 56 bytes). A boot film skipped is not counted as a film shown (gfx_gpu_film_seen), so the
  * boot's load picture runs on, unbroken, into the first level's load: one loading, not two with black between. */
-static int intro_on(void) { return settings_int("thor_skip_intro", 1); }
+static int intro_on(void) { return settings_int("thor_skip_intro", 0); }
 static void attract_sync(void) {   /* fn_810058aa's idle frames before the replay ([0x8187a2f8], 900; an unsigned compare) */
 	static int ours; const int on = intro_on();
 	if (on && RD32(0x8187a2f8u) != 0xffffffffu) { WR32(0x8187a2f8u, 0xffffffffu); ours = 1; }

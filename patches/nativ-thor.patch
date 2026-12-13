@@ -443,10 +443,10 @@ index aa2039a..1634782 100644
      r = subprocess.run(link)
      if r.returncode: return r.returncode
 diff --git a/runtime/core/apputil.c b/runtime/core/apputil.c
-index 2d855c3..840d1ea 100644
+index 2d855c3..34a2b36 100644
 --- a/runtime/core/apputil.c
 +++ b/runtime/core/apputil.c
-@@ -54,9 +54,19 @@ static void h_net_dlg_result(Cpu *c) {
+@@ -54,9 +54,21 @@ static void h_net_dlg_result(Cpu *c) {
   * did. Answered "nothing new to accept" (kind 2): there is no PSN to show terms for. */
  static void h_eula_dlg_result(Cpu *c) { if (A0) { for (int i = 0; i < 0x2c; i += 4) WR32(A0 + i, 0); WR32(A0 + 4, 2); } RET(0); }
  static void h_zero(Cpu *c) { RET(0); }
@@ -460,13 +460,15 @@ index 2d855c3..840d1ea 100644
 +	if (owned_only && A0) {
 +		char id[18], gp[64], hp[1024]; struct stat st;
 +		memcpy(id, G(A0), 17); id[17] = 0;
++		const char *ent = getenv("RECOMP_NP_ENTITLEMENTS");   /* (a key the pack says the player has, no files to it: np.c) */
++		if (ent) for (const char *q = ent; *q; ) { const size_t l = strcspn(q, ","); if (l == strlen(id) && !strncmp(q, id, l)) { RET(0); return; } q += l; if (*q) q++; }
 +		snprintf(gp, sizeof gp, "addcont0:%s", id);
 +		if (stat(host_path_str(gp, hp, sizeof hp), &st) || !S_ISDIR(st.st_mode)) { RET(0x80010002u); return; }   /* SCE_ERROR_ERRNO_ENOENT */
 +	}
  	RET(0);
  }
  static void h_is_game(Cpu *c) { RET(1); }
-@@ -703,6 +713,85 @@ void imedlg_answer(int seq, int ok, const char *text) {
+@@ -703,6 +715,85 @@ void imedlg_answer(int seq, int ok, const char *text) {
  	if (ime.open && seq == ime.seq && ime.status == ST_RUNNING) { if (ok) ime_ok(text); else ime_finish(1, 1, "cancelled"); }
  	pthread_mutex_unlock(&ime_mu);
  }
@@ -552,7 +554,7 @@ index 2d855c3..840d1ea 100644
  int cdlg_active(void) {
  	pthread_mutex_lock(&md_mu); const int m = md.open && md.status == ST_RUNNING && md.nbtn; pthread_mutex_unlock(&md_mu);
  	pthread_mutex_lock(&ime_mu); const int i = ime.open && ime.status == ST_RUNNING; pthread_mutex_unlock(&ime_mu);
-@@ -850,6 +939,8 @@ const HleEntry hle_apputil[] = {
+@@ -850,6 +941,8 @@ const HleEntry hle_apputil[] = {
  	{"sceMsgDialogProgressBarInc", h_msg_bar_inc}, {"sceMsgDialogProgressBarSetValue", h_msg_bar_set}, {"sceMsgDialogProgressBarSetMsg", h_msg_bar_msg},
  	{"sceImeDialogInit", h_ime_init}, {"sceImeDialogGetStatus", h_ime_status}, {"sceImeDialogGetResult", h_ime_result},
  	{"sceImeDialogTerm", h_ime_term}, {"sceImeDialogAbort", h_ime_abort},
@@ -693,6 +695,28 @@ index 47b3d81..009bef5 100644
  	static const char *const own[] = {"fov", "view_distance", "scenery_detail", "character_detail", "qte_time", "private_server", "net_redirect",
  	                                  "menu_hint_shown", "controller_layout", "game_language", "bindings_own", NULL};
  	for (int i = 0; own[i]; i++) if (!strcmp(own[i], key)) return 1;
+diff --git a/runtime/core/trophy.c b/runtime/core/trophy.c
+index de74a02..e43665e 100644
+--- a/runtime/core/trophy.c
++++ b/runtime/core/trophy.c
+@@ -28,6 +28,7 @@
+ const char *host_path_str(const char *p, char *buf, size_t n);   /* io.c: a Vita path as the host's */
+ uint32_t game_system_language(void);                             /* apputil.c: the language the game is told (SCE_SYSTEM_PARAM_LANG_*) */
+ void overlay_toast_titled(const char *title, const char *body, double seconds);
++int window_thor(void);
+ 
+ enum {
+ 	TR_NOT_INITIALIZED = 0x80551601u, TR_ALREADY_INITIALIZED = 0x80551602u, TR_INVALID_ARGUMENT = 0x80551604u,
+@@ -157,7 +158,8 @@ static void unlock(Ctx *x, int id) {
+ 	x->flags[id >> 5] |= 1u << (id & 31); x->when[id] = rtc_now();
+ 	char title[64]; snprintf(title, sizeof title, "%s trophy", grade_name(x->t[id].grade));
+ 	fprintf(stderr, "    trophy: %s: %s (%s)\n", x->comm, x->t[id].name, grade_name(x->t[id].grade));
+-	overlay_toast_titled(title, x->t[id].name, 4.0);
++	/* (on the Thor the game's own trophy note, bottom left, is enough: a second card up right only covered the picture) */
++	if (!window_thor()) overlay_toast_titled(title, x->t[id].name, 4.0);
+ }
+ 
+ /* ---- the calls */
 diff --git a/runtime/debug/gfx_capture.c b/runtime/debug/gfx_capture.c
 index 945c8a6..166718b 100644
 --- a/runtime/debug/gfx_capture.c
@@ -3318,6 +3342,90 @@ index a88df54..ab6446e 100644
  static void h_ce_close(Cpu *c) {
  	uint32_t id = A0 - 1;
  	pthread_mutex_lock(&blocks_mx);
+diff --git a/runtime/net/http.c b/runtime/net/http.c
+index 353eecc..792387a 100644
+--- a/runtime/net/http.c
++++ b/runtime/net/http.c
+@@ -111,6 +111,31 @@ static void h_http_create_request(Cpu *c) {   /* (connId, method, url, contentLe
+ 	pthread_mutex_unlock(&http_lock);
+ 	RET(i > 0 ? (uint32_t)i : 0x80431022u);
+ }
++/* the same two made from the pieces: (tmplId, serverName, scheme, port, keepalive on the stack) -- LittleBigPlanet's -- and
++ * (connId, method, path, contentLength u64 on the stack): the connection's scheme://name:port, the path after it */
++static void h_http_create_connection_parts(Cpu *c) {
++	if (A0 >= MAXTMPL || !tmpls[A0].used || !A1) { RET(0x80431100u); return; }
++	pthread_mutex_lock(&http_lock);
++	int i = alloc_slot(conns, MAXCONN, sizeof conns[0]);
++	if (i > 0) { conns[i].tmpl = (int)A0; snprintf(conns[i].url, sizeof conns[i].url, "%s://%s:%u", A2 ? (const char *)G(A2) : "http", (const char *)G(A1), A3 & 0xffff); }
++	pthread_mutex_unlock(&http_lock);
++	RET(i > 0 ? (uint32_t)i : 0x80431022u);
++}
++static void h_http_create_request_path(Cpu *c) {
++	if (A0 >= MAXCONN || !conns[A0].used || !A2) { RET(0x80431100u); return; }
++	pthread_mutex_lock(&http_lock);
++	int i = alloc_slot(reqs, MAXREQ, sizeof reqs[0]);
++	if (i > 0) {
++		reqs[i].conn = (int)A0; reqs[i].method = (int)A1; reqs[i].sent = 0; reqs[i].status = 0; reqs[i].headers = 0;
++		reqs[i].content_length = (uint64_t)STK(0) | (uint64_t)STK(1) << 32;
++		const char *path = (const char *)G(A2);
++		if (strstr(path, "://")) snprintf(reqs[i].url, sizeof reqs[i].url, "%s", path);
++		else snprintf(reqs[i].url, sizeof reqs[i].url, "%s%s%s", conns[A0].url, *path == '/' ? "" : "/", path);
++		reqs[i].resp_head.n = reqs[i].resp_body.n = 0; reqs[i].read_at = 0;
++	}
++	pthread_mutex_unlock(&http_lock);
++	RET(i > 0 ? (uint32_t)i : 0x80431022u);
++}
+ static void h_http_add_header(Cpu *c) {   /* (id, name, value, mode: 0 overwrite, 1 add) */
+ 	if (A0 >= MAXREQ || !reqs[A0].used || !A1) { RET(0x80431100u); return; }
+ 	char line[1024]; snprintf(line, sizeof line, "%s: %s", (const char *)G(A1), A2 ? (const char *)G(A2) : "");
+@@ -365,6 +390,35 @@ static void h_http_delete_connection(Cpu *c) { if (A0 < MAXCONN) conns[A0].used
+ static void h_http_delete_template(Cpu *c) { if (A0 < MAXTMPL) tmpls[A0].used = 0; RET(0); }
+ static void h_http_abort(Cpu *c) { RET(0); }
+ 
++/* sceHttpUriBuild(char *out, u32 *require, u32 prepare, const SceHttpUriElement *, u32 option (on the stack)): the URI
++ * back from its parts. SceHttpUriElement: opaque, scheme, username, password, hostname, path, query, fragment (char *s),
++ * u16 port. option: 0x01 scheme, 0x02 host, 0x04 port, 0x08 path, 0x10 user, 0x20 password, 0x40 query, 0x80 fragment.
++ * out NULL: only the size it takes (its NUL counted). LittleBigPlanet builds its Community's addresses with it. */
++static void h_http_uri_build(Cpu *c) {
++	const uint32_t out = A0, req = A1, prepare = A2, e = A3, opt = RD32(c->r[13]);
++	if (!e) { RET(0x80431100u); return; }
++#define UF(off) (RD32(e + (off)) ? (const char *)G(RD32(e + (off))) : "")
++	const char *scheme = UF(4), *user = UF(8), *pass = UF(12), *host = UF(16), *path = UF(20), *query = UF(24), *frag = UF(28);
++#undef UF
++	const unsigned port = RD16(e + 32);
++	char b[2048]; size_t n = 0;
++#define ADD(...) do { int k_ = snprintf(b + n, n < sizeof b ? sizeof b - n : 0, __VA_ARGS__); if (k_ > 0) n += (size_t)k_; if (n >= sizeof b) n = sizeof b - 1; } while (0)
++	if ((opt & 1) && *scheme) ADD("%s:", scheme);
++	if (opt & 2) {
++		ADD("//");
++		if ((opt & 0x10) && *user) { ADD("%s", user); if ((opt & 0x20) && *pass) ADD(":%s", pass); ADD("@"); }
++		ADD("%s", host);
++		if ((opt & 4) && port) ADD(":%u", port);
++	}
++	if ((opt & 8) && *path) ADD("%s%s", *path == '/' ? "" : "/", path);
++	if ((opt & 0x40) && *query) ADD("%s%s", *query == '?' ? "" : "?", query);
++	if ((opt & 0x80) && *frag) ADD("%s%s", *frag == '#' ? "" : "#", frag);
++#undef ADD
++	if (req) WR32(req, (uint32_t)n + 1);
++	if (out) { if (prepare < n + 1) { RET(0x80431104u); return; } memcpy(G(out), b, n + 1); }
++	if (getenv("RECOMP_NET_LOG")) fprintf(stderr, "    http: uri built: %s\n", b);
++	RET(0);
++}
+ const HleEntry hle_http[] = {
+ 	{"sceHttpInit", h_http_init}, {"sceHttpTerm", h_http_term}, {"sceHttpGetMemoryPoolStats", h_http_pool_stats}, {"sceHttpsLoadCert", h_https_load_cert},
+ 	{"sceHttpCreateTemplate", h_http_create_template}, {"sceHttpCreateConnectionWithURL", h_http_create_connection}, {"sceHttpCreateRequestWithURL", h_http_create_request},
+@@ -373,7 +427,10 @@ const HleEntry hle_http[] = {
+ 	{"sceHttpParseResponseHeader", h_http_parse_header}, {"sceHttpDeleteRequest", h_http_delete_request}, {"sceHttpDeleteConnection", h_http_delete_connection},
+ 	{"sceHttpDeleteTemplate", h_http_delete_template}, {"sceHttpAbortRequest", h_http_abort},
+ 	{"sceHttpSetConnectTimeOut", h_http_abort}, {"sceHttpSetSendTimeOut", h_http_abort}, {"sceHttpSetRecvTimeOut", h_http_abort},   /* (curl's own timeouts) */
+-	{"sceHttpRemoveRequestHeader", h_http_abort},   /* (np_matching2 drops Accept, Accept-Encoding, Accept-Charset: curl sends none of its own but Accept) */
++	{"sceHttpRemoveRequestHeader", h_http_abort}, {"sceHttpUriBuild", h_http_uri_build},
++	{"sceHttpCreateConnection", h_http_create_connection_parts}, {"sceHttpCreateRequest", h_http_create_request_path},
++	{"sceHttpSetCookieEnabled", h_http_abort}, {"sceHttpSetAuthInfoCallback", h_http_abort}, {"sceHttpSetRedirectCallback", h_http_abort},
++	{"sceHttpsSetSslCallback", h_http_abort},   /* (LittleBigPlanet: its own Cookie header, no redirects or auth prompts; TLS by curl) */   /* (np_matching2 drops Accept, Accept-Encoding, Accept-Charset: curl sends none of its own but Accept) */
+ 	{"sceSslInit", h_http_term}, {"sceSslTerm", h_http_term}, {"sceSslGetMemoryPoolStats", h_http_pool_stats},
+ 	{0, 0},
+ };
 diff --git a/runtime/net/net.c b/runtime/net/net.c
 index e533607..9bd6b53 100644
 --- a/runtime/net/net.c
@@ -3382,6 +3490,110 @@ index e533607..9bd6b53 100644
  	if (is_p2p(A0)) { p2p_bind(c); return; }
  	if (socks[A0].type == 3) { RET(0); return; }
  	struct sockaddr_in sa; to_host_addr(A1, &sa); char s[48];
+diff --git a/runtime/net/np.c b/runtime/net/np.c
+index 9bcffb4..7cd5efa 100644
+--- a/runtime/net/np.c
++++ b/runtime/net/np.c
+@@ -185,6 +185,32 @@ static uint32_t make_ticket(uint8_t *t, const char *service_id, int major) {
+ 	uint32_t rest = at - 8; t[4] = (uint8_t)(rest >> 24); t[5] = (uint8_t)(rest >> 16); t[6] = (uint8_t)(rest >> 8); t[7] = (uint8_t)rest;
+ 	return at;
+ }
++/* sceNpAuthGetTicketParam(ticket, size, param id, SceNpTicketParam *): one field of a ticket (ours, make_ticket's), into a
++ * 256-byte union { s32, s64, u32, u64, SceNpDate {u16 year, u8 month, u8 day}, u8 data[256] }. Ids: 0 serial, 1 issuer,
++ * 2 issued, 3 expires, 4 account id, 5 online id, 6 region, 7 domain, 8 service id, 9 status, 10 status duration, 11 date
++ * of birth. LittleBigPlanet reads the online id and the expiry before it signs in to its Community (server.c). */
++static void h_np_auth_ticket_param(Cpu *c) {
++	const uint32_t t = A0, size = A1, id = A2, out = A3;
++	if (!t || !out || size < 12 || id > 11) { RET(0x80550302u); return; }
++	const uint8_t *p = (const uint8_t *)G(t);
++	uint32_t at = 8 + 4, end = 8 + 4 + ((uint32_t)p[10] << 8 | p[11]); if (end > size) end = size;
++	const uint8_t *f[12] = {0}; uint16_t ft[12] = {0}, fl[12] = {0}; int k = 0;
++	for (; at + 4 <= end && k < 12; k++) {
++		ft[k] = (uint16_t)(p[at] << 8 | p[at + 1]); fl[k] = (uint16_t)(p[at + 2] << 8 | p[at + 3]); f[k] = p + at + 4; at += 4 + fl[k];
++	}
++	const int v3 = p[0] >= 0x30;
++	/* fields in the ticket: 0-8 as the ids, then 3.0: dob, status; 2.1: status */
++	int idx = id <= 8 ? (int)id : id == 9 ? (v3 ? 10 : 9) : id == 11 && v3 ? 9 : -1;
++	memset(G(out), 0, 256);
++	if (idx < 0 || idx >= k || !f[idx]) { RET(id == 10 ? 0 : 0x80550307u); return; }
++	const uint8_t *v = f[idx]; const uint16_t n = fl[idx];
++	if (id == 11) { WR16(out, (uint16_t)(v[0] << 8 | v[1])); WR8(out + 2, v[2]); WR8(out + 3, v[3]); RET(0); return; }
++	if (ft[idx] == 1 && n == 4) { WR32(out, (uint32_t)v[0] << 24 | v[1] << 16 | v[2] << 8 | v[3]); RET(0); return; }
++	if ((ft[idx] == 2 || ft[idx] == 7) && n == 8) { uint64_t x = 0; for (int i = 0; i < 8; i++) x = x << 8 | v[i]; WR32(out, (uint32_t)x); WR32(out + 4, (uint32_t)(x >> 32)); RET(0); return; }
++	memcpy(G(out), v, n < 256 ? n : 256);
++	if (np_log()) fprintf(stderr, "    np: ticket param %u (%u bytes)\n", id, n);
++	RET(0);
++}
+ static void h_np_auth_init(Cpu *c) { RET(0); }
+ /* (const SceNpAuthRequestParameter *): { size, version, serviceId, cookie, cookieSize, entitlementId, consumedCount, ticketCb, cbArg } */
+ static void h_np_auth_start(Cpu *c) {
+@@ -209,7 +235,18 @@ static void h_np_auth_get_ticket(Cpu *c) {   /* (id, buf, len) */
+ 	RET(0);
+ }
+ static void h_np_auth_destroy(Cpu *c) { uint32_t i = A0 - 1; if (i < MAXAUTH) { pthread_mutex_lock(&np_lock); auths[i].used = 0; pthread_mutex_unlock(&np_lock); } RET(0); }
+-static void h_np_auth_entitlement(Cpu *c) { RET(0x80550307u); }   /* not entitled: no add-ons */
++/* (ticket, size, const char *entitlementId, SceNpEntitlement *): not entitled (no add-ons), except the ones a pack names in
++ * RECOMP_NP_ENTITLEMENTS ("ID,ID"): LittleBigPlanet's Network Pass (LBPVNETPASSK0001), the code that came in the box,
++ * without which its Community -- answered by its own stand-in, packs/PCSF00021/server.c -- stays shut. SceNpEntitlement:
++ * id[32], created and expiry (u64 ticks; 0: never), type, remaining count, consumed count, 4 spare = 0x40 bytes. */
++static void h_np_auth_entitlement(Cpu *c) {
++	const char *want = A2 ? (const char *)G(A2) : "", *e = getenv("RECOMP_NP_ENTITLEMENTS");
++	int ok = 0; if (e && *want) { const size_t n = strnlen(want, 32); for (const char *p = e; *p; ) { const size_t l = strcspn(p, ","); if (l == n && !strncmp(p, want, n)) ok = 1; p += l; if (*p) p++; } }
++	if (np_log()) fprintf(stderr, "    np: entitlement %.32s -> %s\n", want, ok ? "owned" : "not owned");
++	if (!ok) { RET(0x80550307u); return; }
++	if (A3) { memset(G(A3), 0, 0x40); memcpy(G(A3), want, strnlen(want, 32)); WR32(A3 + 0x30, 1); }
++	RET(0);
++}
+ /* NpManager's ticket requests (np_matching2's login: the ticket goes to the matching server in tag 0x11; no service id is
+  * passed, the shell picks the ticket): create() -> an id, get(id, buf, u32 *size) -> the ticket (buf NULL: its size
+  * only), delete(id), abort(id). The same unsigned 3.0 ticket as the auth requests; a community server reads its NP id. */
+@@ -222,6 +259,10 @@ static void h_np_ticket_get(Cpu *c) {
+ 	RET(0);
+ }
+ 
++/* ---- commerce (the PlayStation Store, long shut): a context and nothing in it. LittleBigPlanet makes one as the 8th of
++ * the 16 steps of its sign-in (fn_81308728 counts them; step fn_813144ea fails without a context id), and only with all
++ * 16 done does it call itself online (0x81a92698+0x154: Publish, Dive In...). sceNpCommerce2CreateCtx(version, u32 *id) */
++static void h_np_commerce_create(Cpu *c) { if (A1) WR32(A1, 1); RET(0); }
+ /* ---- basic, lookup */
+ static void h_np_zero(Cpu *c) { RET(0); }
+ static void h_np_count_zero(Cpu *c) { if (A0) WR32(A0, 0); RET(0); }
+@@ -232,6 +273,17 @@ static void h_np_lookup_profile(Cpu *c) {   /* (req, npId, userInfo, aboutMe, la
+ 	if (A2 && A1) memcpy(G(A2), G(A1), 0x24);
+ 	RET(0);
+ }
++/* sceNpLookupNpId(req, const SceNpOnlineId *, SceNpId *out, opt): the NP id of a player by their online id, at once --
++ * this copy's player as np.c makes it, anyone else with the same platform fields (LittleBigPlanet's earth, a creator's
++ * page, waits on it) */
++static void h_np_lookup_np_id(Cpu *c) {
++	if (!A1 || !A2) { RET(0x80550302u); return; }
++	char id[17]; np_online_id(id); char want[17] = {0}; memcpy(want, G(A1), 16);
++	if (!strcasecmp(want, id)) write_np_id(A2);
++	else { memset(G(A2), 0, 0x24); memcpy(G(A2), want, strlen(want)); memcpy(G(A2 + 0x14), "a1uspsp2", 8); WR8(A2 + 0x1c, 1); }
++	if (np_log()) fprintf(stderr, "    np: lookup np id of %s\n", want);
++	RET(0);
++}
+ static void h_np_lookup_poll(Cpu *c) { if (A1) WR32(A1, 0); RET(0); }   /* finished, result 0 */
+ 
+ /* ---- the NP common library's internals Sony's own np_matching2 calls (KZ_NP_MODULES), read from the 3.74 np_common.suprx */
+@@ -366,7 +418,7 @@ const HleEntry hle_np[] = {
+ 	{"sceNpManagerGetContentRatingFlag", h_np_rating}, {"sceNpManagerGetChatRestrictionFlag", h_np_chat_restriction},
+ 	{"sceNpAuthInit", h_np_auth_init}, {"sceNpAuthTerm", h_np_zero}, {"sceNpAuthCreateStartRequest", h_np_auth_start},
+ 	{"sceNpAuthGetTicket", h_np_auth_get_ticket}, {"sceNpAuthDestroyRequest", h_np_auth_destroy}, {"sceNpAuthAbortRequest", h_np_zero},
+-	{"sceNpAuthGetEntitlementById", h_np_auth_entitlement},
++	{"sceNpAuthGetEntitlementById", h_np_auth_entitlement}, {"sceNpCommerce2CreateCtx", h_np_commerce_create}, {"sceNpCommerce2DestroyCtx", h_np_zero}, {"sceNpAuthGetTicketParam", h_np_auth_ticket_param},
+ 	{"sceNpBasicInit", h_np_zero}, {"sceNpBasicTerm", h_np_zero}, {"sceNpBasicRegisterHandler", h_np_basic_register}, {"sceNpBasicUnregisterHandler", h_np_basic_unregister},
+ 	{"sceNpBasicRegisterJoinGameAckHandler", h_np_zero}, {"sceNpBasicUnregisterJoinGameAckHandler", h_np_zero}, {"sceNpBasicCheckCallback", h_np_basic_check_callback},
+ 	{"sceNpBasicGetFriendListEntryCount", h_np_count_zero}, {"sceNpBasicGetBlockListEntryCount", h_np_count_zero},
+@@ -374,7 +426,7 @@ const HleEntry hle_np[] = {
+ 	{"sceNpBasicSetInGamePresence", h_np_zero}, {"sceNpBasicSendInGameDataMessage", h_np_basic_send}, {"sceNpBasicJoinGameAckResponseSend", h_np_zero},
+ 	{"sceNpLookupInit", h_np_zero}, {"sceNpLookupTerm", h_np_zero}, {"sceNpLookupCreateTitleCtx", h_np_lookup_create}, {"sceNpLookupDeleteTitleCtx", h_np_zero},
+ 	{"sceNpLookupCreateRequest", h_np_lookup_create}, {"sceNpLookupDeleteRequest", h_np_zero}, {"sceNpLookupAbortRequest", h_np_zero},
+-	{"sceNpLookupUserProfileAsync", h_np_lookup_profile}, {"sceNpLookupPollAsync", h_np_lookup_poll},
++	{"sceNpLookupUserProfileAsync", h_np_lookup_profile}, {"sceNpLookupNpId", h_np_lookup_np_id}, {"sceNpLookupWaitAsync", h_np_lookup_poll},   /* (req, int *result): done, 0 */ {"sceNpLookupPollAsync", h_np_lookup_poll},
+ 	{"sceNpCmpNpId", h_np_cmp_np_id}, {"sceNpCmpOnlineId", h_np_cmp_online_id}, {"sceNpCmpNpIdInOrder", h_np_cmp_np_id_in_order},   /* (np_common's own, when it's loaded) */
+ 	{0, 0},
+ };
 diff --git a/runtime/platform/platform_posix.c b/runtime/platform/platform_posix.c
 index f051b47..7417d1e 100644
 --- a/runtime/platform/platform_posix.c

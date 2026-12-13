@@ -26,7 +26,9 @@ final class Craft {
     static boolean SYMBOLS = true;
     static int COG;
     static android.graphics.Bitmap PAD_PIC;
-    static final int[] COGS = {0, 0xFFE8553A, 0xFFF29A38, 0xFFF2CC3A, 0xFF6DBE5A, 0xFF33B5A8, 0xFF3C8DE0, 0xFF8A62C9, 0xFFE86AA8, 0xFFFFFFFF, 0xFF26262B};
+    static float[] PAD_FRAME = {1, .5f, .5f, 0};   /* how the player placed it: zoom (1 = just fills), where it sits (0-1 across what overflows), turn (degrees) */
+    /* the buttons' colours offered on their page (0: the theme's own); any other comes from the rainbow */
+    static final int[] COGS = {0, 0xFFE8553A, 0xFFF29A38, 0xFFF2CC3A, 0xFF6DBE5A, 0xFF33B5A8, 0xFF3C8DE0, 0xFF8A62C9, 0xFFE86AA8, 0xFFFFFFFF, 0xFF8E8E96, 0xFF26262B};
     static int[] POPC;   /* Pop: its four party colours */
     static int PLACE;   /* Pop: where the player is (ThorBridge.place()): 0 a level, 1 the Pod, 2 the Pod's computer, 3 loading */
     static final int SUN = 0xFFFFE08A;
@@ -163,12 +165,18 @@ final class Craft {
             if (POP) { fill.setColor(INK); c.drawRoundRect(r.left, r.top + 5 * dp, r.right, r.bottom + 5 * dp, radius, radius, fill); }
             else if (!FLAT) { fill.setColor(FELT_DARK); c.drawRoundRect(r.left, r.top + 2 * dp, r.right, r.bottom + 2 * dp, radius, radius, fill); }
             c.save(); clip.reset(); clip.addRoundRect(r, radius, radius, Path.Direction.CW); c.clipPath(clip);
-            cover(c, PAD_PIC, r);
+            cover(c, PAD_PIC, r, PAD_FRAME);
             shade(c, r, 0, FLAT ? .32f : .28f);
-            if (SYMBOLS) {
-                final int s0 = SYM, s1 = SYM_SHADOW; SYM = 0xCCFFFFFF; SYM_SHADOW = 0x66000000;
-                float pm = PAD_M * dp; symbols(c, new RectF(r.left + pm, r.top + pm, r.right - pm, r.bottom - pm), PAD_STEP * dp, PAD_SIZE * dp, PAD_LINE * 1.2f * dp);
-                SYM = s0; SYM_SHADOW = s1;
+            if (SYMBOLS) {   /* the shapes in the picture's own colours, lighter, half see-through: pressed into it, not printed over it */
+                float pm = PAD_M * dp; RectF sr = new RectF(r.left + pm, r.top + pm, r.right - pm, r.bottom - pm);
+                android.graphics.Bitmap t = tint(PAD_PIC);
+                android.graphics.BitmapShader sh = new android.graphics.BitmapShader(t, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
+                android.graphics.Matrix m = new android.graphics.Matrix(); m.setRectToRect(new RectF(0, 0, t.getWidth(), t.getHeight()), placed(PAD_PIC, r, PAD_FRAME), android.graphics.Matrix.ScaleToFit.FILL);
+                m.postRotate(turn(PAD_FRAME), r.centerX(), r.centerY()); sh.setLocalMatrix(m);
+                line.setPathEffect(null); line.setStrokeWidth(PAD_LINE * 1.15f * dp); line.setStrokeCap(Paint.Cap.ROUND); line.setStrokeJoin(Paint.Join.ROUND);
+                line.setColor(0xFFFFFFFF); line.setShader(sh); line.setAlpha(FLAT ? 120 : 140);
+                grid(c, sr, PAD_STEP * dp, PAD_SIZE * dp, 0);
+                line.setShader(null); line.setAlpha(255); line.setStrokeCap(Paint.Cap.BUTT);
             }
             c.restore();
             line.setPathEffect(null); line.setAlpha(255);
@@ -269,10 +277,24 @@ final class Craft {
     }
 
     /* a picture filling r, cut to it (the middle kept) */
-    void cover(Canvas c, android.graphics.Bitmap b, RectF r) {
-        float s = Math.max(r.width() / b.getWidth(), r.height() / b.getHeight()), w = b.getWidth() * s, h = b.getHeight() * s;
-        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
-        c.save(); c.clipRect(r); c.drawBitmap(b, null, new RectF(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2), p); c.restore();
+    void cover(Canvas c, android.graphics.Bitmap b, RectF r) { cover(c, b, r, null); }
+    /* ... placed as the player left it: f = {zoom, x, y}, x and y how far along what overflows the picture is moved (0.5 the middle) */
+    private final Paint pic = new Paint(Paint.FILTER_BITMAP_FLAG);
+    void cover(Canvas c, android.graphics.Bitmap b, RectF r, float[] f) {
+        c.save(); c.clipRect(r); c.rotate(turn(f), r.centerX(), r.centerY()); c.drawBitmap(b, null, placed(b, r, f), pic); c.restore();
+    }
+    static float turn(float[] f) { return f != null && f.length > 3 ? f[3] : 0; }
+    /* what the picture must cover, turned with it: r's bounds as seen from the turned picture (width, height) */
+    static float[] box(RectF r, float deg) {
+        double a = Math.toRadians(deg); float co = (float) Math.abs(Math.cos(a)), si = (float) Math.abs(Math.sin(a));
+        return new float[] {r.width() * co + r.height() * si, r.width() * si + r.height() * co};
+    }
+    /* where the picture goes, in the turned frame (turned about r's middle) */
+    static RectF placed(android.graphics.Bitmap b, RectF r, float[] f) {
+        float z = f != null ? Math.max(1, f[0]) : 1, fx = f != null ? f[1] : .5f, fy = f != null ? f[2] : .5f; float[] bx = box(r, turn(f));
+        float s = Math.max(bx[0] / b.getWidth(), bx[1] / b.getHeight()) * z, w = b.getWidth() * s, h = b.getHeight() * s;
+        float l = r.centerX() - bx[0] / 2 - (w - bx[0]) * fx, t = r.centerY() - bx[1] / 2 - (h - bx[1]) * fy;
+        return new RectF(l, t, l + w, t + h);
     }
 
     /* a key of the bottom screen's keyboard: a card with its letter, the accent for OK */
@@ -297,16 +319,31 @@ final class Craft {
     /* the Vita's back: its four shapes in close rows, each row one along from the last (as the real one's run in
      * diagonals). Craft: pressed in -- a dark edge above, a light one below. Flat: one fine line. */
     void symbols(Canvas c, RectF r, float step, float size, float stroke) {
-        int cols = Math.max(1, (int) (r.width() / step)), rows = Math.max(1, (int) (r.height() / step));
-        float sx = r.width() / cols, sy = r.height() / rows;
         line.setPathEffect(null); line.setStrokeWidth(stroke); line.setStrokeCap(Paint.Cap.ROUND); line.setStrokeJoin(Paint.Join.ROUND);
         final boolean one = FLAT || POP;
         for (int pass = one ? 1 : 0; pass < 2; pass++) {
             line.setColor(pass == 0 ? SYM_SHADOW : SYM); if (!one) line.setAlpha(pass == 0 ? 150 : 175);
-            float d = one ? 0 : pass == 0 ? -0.7f * stroke : 0.35f * stroke;
-            for (int j = 0; j < rows; j++) for (int i = 0; i < cols; i++) shape(c, i + j, r.left + (i + .5f) * sx, r.top + (j + .5f) * sy + d, size);
+            grid(c, r, step, size, one ? 0 : pass == 0 ? -0.7f * stroke : 0.35f * stroke);
         }
         line.setAlpha(255); line.setStrokeCap(Paint.Cap.BUTT);
+    }
+    /* the shapes in their rows over r, in the line's paint as it is */
+    private void grid(Canvas c, RectF r, float step, float size, float d) {
+        int cols = Math.max(1, (int) (r.width() / step)), rows = Math.max(1, (int) (r.height() / step));
+        float sx = r.width() / cols, sy = r.height() / rows;
+        for (int j = 0; j < rows; j++) for (int i = 0; i < cols; i++) shape(c, i + j, r.left + (i + .5f) * sx, r.top + (j + .5f) * sy + d, size);
+    }
+    /* the player's picture, small and lighter: each shape takes the colour of the spot it's on */
+    private android.graphics.Bitmap tinted, tintOf;
+    private android.graphics.Bitmap tint(android.graphics.Bitmap b) {
+        if (tintOf == b && tinted != null) return tinted;
+        float s = Math.min(1f, 160f / Math.max(b.getWidth(), b.getHeight()));
+        android.graphics.Bitmap t = android.graphics.Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * s)), Math.max(1, Math.round(b.getHeight() * s)), true).copy(android.graphics.Bitmap.Config.ARGB_8888, true);
+        int n = t.getWidth() * t.getHeight(); int[] px = new int[n]; t.getPixels(px, 0, t.getWidth(), 0, 0, t.getWidth(), t.getHeight());
+        float[] hsv = new float[3];
+        for (int i = 0; i < n; i++) { android.graphics.Color.colorToHSV(px[i], hsv); hsv[1] *= .8f; hsv[2] = .62f + .38f * hsv[2]; px[i] = android.graphics.Color.HSVToColor(hsv); }
+        t.setPixels(px, 0, t.getWidth(), 0, 0, t.getWidth(), t.getHeight());
+        tinted = t; tintOf = b; return t;
     }
 
     /* a finger on the pad: no mark of its own -- the pad's shapes around it light up, most under the finger and none a
@@ -356,6 +393,14 @@ final class Craft {
         if (icon == ICON_COG) { cog(c, cx, cy, ro, color, hole); return; }
         line.setPathEffect(null); line.setColor(color); line.setAlpha(255); line.setStrokeCap(Paint.Cap.ROUND);
         fill.setStyle(Paint.Style.FILL); fill.setColor(color);
+        if (icon == ICON_GLOBE) {   /* the Community: a planet, its equator and a meridian */
+            line.setStrokeWidth(ro * .17f);
+            c.drawCircle(cx, cy, ro * .92f, line);
+            c.drawOval(new RectF(cx - ro * .4f, cy - ro * .92f, cx + ro * .4f, cy + ro * .92f), line);
+            c.drawLine(cx - ro * .92f, cy, cx + ro * .92f, cy, line);
+            line.setStrokeCap(Paint.Cap.BUTT);
+            return;
+        }
         if (icon == ICON_PAD) {   /* a little pad with a finger's spot on it */
             line.setStrokeWidth(ro * .2f); RectF r = new RectF(cx - ro, cy - ro * .74f, cx + ro, cy + ro * .74f);
             c.drawRoundRect(r, ro * .3f, ro * .3f, line);
@@ -400,7 +445,7 @@ final class Craft {
      * stitched rim. Flat: a small quiet disc in a hairline, its cog in the words' grey -- there to be found, not seen. */
     void button(Canvas c, float cx, float cy, float rad, boolean pressed, boolean open) { button(c, cx, cy, rad, pressed, open, ICON_COG); }
     /* the bottom row's buttons: the settings' cog, the touch pad's look, the game's tweaks (each in the button's colour) */
-    static final int ICON_COG = 0, ICON_PAD = 1, ICON_TWEAKS = 2;
+    static final int ICON_COG = 0, ICON_PAD = 1, ICON_TWEAKS = 2, ICON_GLOBE = 3;
     void button(Canvas c, float cx, float cy, float rad, boolean pressed, boolean open, int icon) {
         fill.setStyle(Paint.Style.FILL);
         final int red = COG != 0 ? COG : RED, redDark = COG != 0 ? mix(COG, 0xFF000000, .3f) : RED_DARK, onRed = COG != 0 ? on(COG) : INK;
@@ -494,6 +539,9 @@ final class Craft {
         fill.setColor(color); c.drawRoundRect(r.left, r.top + d, r.right, r.bottom + d, 10 * dp, 10 * dp, fill);
         return d;
     }
+
+    /* a row's panel with nothing on it yet (the colour page's swatches and bars go on it) */
+    void panel(Canvas c, RectF r) { card(c, r, false, PAPER, true); }
 
     /* one of a list's choices: a label, the accent when it's the one chosen */
     void pick(Canvas c, RectF r, boolean pressed, boolean on, String s) {

@@ -25,6 +25,23 @@ public final class ThorBottom implements DisplayManager.DisplayListener {
      * (NativActivity); the picture is kept in files/thor_<which>.jpg and the pad told when it has changed */
     public static java.util.function.Consumer<String> pickPicture;
     public static volatile Runnable pictureChanged;
+    /* the Community's levels: export one (its number, its name), import one; what came of it ("+name" saved or imported,
+     * "!" a file that isn't a level, null a failure) back to the bottom screen */
+    public static ExportLevel exportLevel;
+    public interface ExportLevel { void accept(int id, String name); }
+    public static Runnable importLevel;
+    /* the crash report: the game's logs and what Android says ended it, saved into a file the player picks (NativActivity);
+     * whether that worked, back to the bottom screen */
+    public static Runnable saveReport;
+    public static volatile java.util.function.Consumer<Boolean> reportDone;
+    public static volatile java.util.function.Consumer<String> levelsChanged;
+    public static String exportTo(android.content.Context c, int id, java.io.OutputStream o) throws java.io.IOException {
+        try (java.io.OutputStream to = o) { for (Community.Level l : Community.list(c)) if (l.id == id) { Community.export(c, l, to); return "+" + l.name; } }
+        return null;
+    }
+    public static String importFrom(android.content.Context c, java.io.InputStream i) throws java.io.IOException {
+        try (java.io.InputStream in = i) { String n = Community.importFrom(c, in); return n == null ? "!" : "+" + n; }
+    }
 
     public ThorBottom(Activity a) {
         activity = a;

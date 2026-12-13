@@ -14,8 +14,8 @@ git checkout $(cat ../../patches/BASE_COMMIT) && git apply ../../patches/nativ-t
 With `ANDROID_HOME`, `ANDROID_NDK_HOME` (27.2), `JAVA_HOME` (21) and the kit (below) set, from `work/nativ`:
 
 ```sh
-export TARGET=android GAMEPACK=1 RECOMP_PACK_SOURCES=$PWD/packs/PCSF00021/hooks.c
-export RECOMP_RUN_ENV="RECOMP_DRM_OWNED_ONLY=1 RECOMP_GAME_LANGUAGES=english_us,french,german,italian,spanish,portuguese_pt,dutch,russian,polish,swedish,danish,norwegian,finnish"
+export TARGET=android GAMEPACK=1 RECOMP_PACK_SOURCES=$PWD/packs/PCSF00021/hooks.c:$PWD/packs/PCSF00021/server.c
+export RECOMP_RUN_ENV="RECOMP_DRM_OWNED_ONLY=1 RECOMP_GAME_OPTIONS=online RECOMP_NET_SERVERS=lbpvita.online.scee.com,lbpvita-beta.online.scee.com RECOMP_NP_ENTITLEMENTS=LBPVNETPASSK0001 RECOMP_ONLINE_OVERLAY=0 RECOMP_GAME_LANGUAGES=english_us,french,german,italian,spanish,portuguese_pt,dutch,russian,polish,swedish,danish,norwegian,finnish"
 python3.12 runtime/build.py /tmp/host /tmp/libmain          # /tmp/libmain.so: the runtime alone (runtime/core/gamepack.c)
 python3.12 ../../converter/make_kit.py tools . /tmp/tools
 python3.12 ../../converter/make_kit.py android /tmp/tools PYTHON ZIG LIBCAPSTONE.so /tmp/extra

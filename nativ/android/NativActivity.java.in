@@ -79,6 +79,9 @@ public class NativActivity extends SDLActivity {
         thor.start();
         motion = new org.projectnativ.thor.ThorMotion(this);
         org.projectnativ.thor.ThorBottom.pickPicture = this::pickPicture;
+        org.projectnativ.thor.ThorBottom.exportLevel = this::exportLevel;
+        org.projectnativ.thor.ThorBottom.importLevel = this::importLevel;
+        org.projectnativ.thor.ThorBottom.saveReport = this::saveReport;
     }
     private org.projectnativ.thor.ThorBottom thor;
 
@@ -93,6 +96,8 @@ public class NativActivity extends SDLActivity {
     }
     @Override
     protected void onActivityResult(int req, int res, android.content.Intent data) {
+        if (req == SAVE_LEVEL || req == OPEN_LEVEL) { levelPicked(req, res, data); return; }
+        if (req == SAVE_REPORT) { reportPicked(res, data); return; }
         if (req != PICK_PICTURE) { super.onActivityResult(req, res, data); return; }
         final String which = picking;
         if (res != RESULT_OK || data == null || data.getData() == null || which == null) return;
@@ -107,11 +112,133 @@ public class NativActivity extends SDLActivity {
                 else b = android.provider.MediaStore.Images.Media.getBitmap(getContentResolver(), uri);
                 float s = Math.min(1f, 1600f / Math.max(b.getWidth(), b.getHeight()));
                 if (s < 1f) b = android.graphics.Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * s)), Math.max(1, Math.round(b.getHeight() * s)), true);
-                File f = new File(getFilesDir(), "thor_" + which + ".jpg"), t = new File(getFilesDir(), "thor_" + which + ".part");
+                File f = new File(getFilesDir(), "thor_" + which + ".new.jpg"), t = new File(getFilesDir(), "thor_" + which + ".part");   /* (placed, then kept or dropped, on the bottom screen) */
                 try (java.io.FileOutputStream o = new java.io.FileOutputStream(t)) { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, o); }
                 if (t.renameTo(f)) { Runnable r = org.projectnativ.thor.ThorBottom.pictureChanged; if (r != null) runOnUiThread(r); }
             } catch (Throwable e) { Log.e(TAG, "picture", e); }
         }, "picture").start();
+    }
+
+    /* the Community's levels (thor/Community.java): exported into a file the player picks with the system's "save as",
+     * imported from one picked with its "open" -- both on this screen; what came of it goes back to the bottom screen */
+    private static final int SAVE_LEVEL = 4713, OPEN_LEVEL = 4714;
+    private int exporting = -1;
+    private void exportLevel(int id, String name) {
+        exporting = id;
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .putExtra(android.content.Intent.EXTRA_TITLE, name.replaceAll("[\\\\/:*?\"<>|]", "_") + " (LittleBigPlanet).zip");
+        try { startActivityForResult(i, SAVE_LEVEL, android.app.ActivityOptions.makeBasic().setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle()); } catch (Exception e) { Log.e(TAG, "no file picker", e); }
+    }
+    private void importLevel() {
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .putExtra(android.content.Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        try { startActivityForResult(i, OPEN_LEVEL, android.app.ActivityOptions.makeBasic().setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle()); } catch (Exception e) { Log.e(TAG, "no file picker", e); }
+    }
+    private void levelPicked(int req, int res, android.content.Intent data) {
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        final android.net.Uri uri = data.getData(); final int id = exporting;
+        new Thread(() -> {
+            String said;
+            try {
+                if (req == SAVE_LEVEL) {
+                    said = org.projectnativ.thor.ThorBottom.exportTo(this, id, getContentResolver().openOutputStream(uri, "w"));
+                } else {
+                    said = org.projectnativ.thor.ThorBottom.importFrom(this, getContentResolver().openInputStream(uri));
+                }
+            } catch (Throwable e) { Log.e(TAG, "level", e); said = null; }
+            final String s = said; java.util.function.Consumer<String> back = org.projectnativ.thor.ThorBottom.levelsChanged;
+            if (back != null) runOnUiThread(() -> back.accept(s));
+        }, "level").start();
+    }
+
+    /* The crash report (Tweaks): one .zip the player saves where they like and sends to whoever helps them -- the game's log
+     * now and the run before, the logs of runs that crashed, the settings, what Android recorded as the end of the last
+     * runs (low memory, a crash, a native crash's tombstone, the app not answering) and the device: its model, memory, the
+     * room left and the save folder's files (names and sizes only). */
+    private static final int SAVE_REPORT = 4715;
+    private void saveReport() {
+        String name = "LittleBigPlanet report " + new java.text.SimpleDateFormat("yyyy-MM-dd HH-mm", java.util.Locale.ROOT).format(new java.util.Date()) + ".zip";
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .putExtra(android.content.Intent.EXTRA_TITLE, name);
+        try { startActivityForResult(i, SAVE_REPORT, android.app.ActivityOptions.makeBasic().setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle()); }
+        catch (Exception e) { Log.e(TAG, "no file picker", e); reportBack(false); }
+    }
+    private void reportBack(boolean ok) { java.util.function.Consumer<Boolean> b = org.projectnativ.thor.ThorBottom.reportDone; if (b != null) runOnUiThread(() -> b.accept(ok)); }
+    private void reportPicked(int res, android.content.Intent data) {
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        final android.net.Uri uri = data.getData();
+        new Thread(() -> {
+            boolean ok = false;
+            try (java.io.OutputStream o = getContentResolver().openOutputStream(uri, "w")) { writeReport(o); ok = true; }
+            catch (Throwable e) { Log.e(TAG, "report", e); }
+            reportBack(ok);
+        }, "report").start();
+    }
+    private static final String[] EXIT_REASONS = {"unknown", "exit-self", "signaled", "low-memory", "crash", "crash-native", "anr", "initialization-failure",
+        "permission-change", "excessive-resource-usage", "user-requested", "user-stopped", "dependency-died", "other", "freezer", "package-state-change", "package-updated"};
+    private void writeReport(java.io.OutputStream out) throws java.io.IOException {
+        File ext = getExternalFilesDir(null); if (ext == null) ext = getFilesDir();
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(out)) {
+            zipTail(z, new File(ext, "nativ.log"), "nativ.log");
+            zipTail(z, new File(ext, "nativ-prev.log"), "nativ-prev.log");
+            File[] cr = new File(ext, "crashes").listFiles();
+            if (cr != null) for (File f : cr) zipTail(z, f, "crashes/" + f.getName());
+            zipTail(z, new File(getFilesDir(), "settings.ini"), "settings.ini");
+            StringBuilder ex = new StringBuilder();
+            if (Build.VERSION.SDK_INT >= 30) try {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                int n = 0;
+                for (android.app.ApplicationExitInfo x : am.getHistoricalProcessExitReasons(getPackageName(), 0, 16)) {
+                    String why = x.getReason() >= 0 && x.getReason() < EXIT_REASONS.length ? EXIT_REASONS[x.getReason()] : String.valueOf(x.getReason());
+                    ex.append(n).append("  ").append(new java.util.Date(x.getTimestamp())).append("  ").append(why).append("  status ").append(x.getStatus())
+                      .append("  importance ").append(x.getImportance()).append("  pss ").append(x.getPss() / 1024).append(" MB  rss ").append(x.getRss() / 1024).append(" MB  ")
+                      .append(x.getProcessName()).append("\n    ").append(x.getDescription()).append('\n');
+                    try (java.io.InputStream t = x.getTraceInputStream()) {
+                        if (t != null) { z.putNextEntry(new java.util.zip.ZipEntry("exit/" + n + "-" + why + (x.getReason() == 6 ? ".txt" : ".trace"))); pump(t, z, 32 << 20); z.closeEntry(); }
+                    } catch (Throwable e) { ex.append("    (trace: ").append(e).append(")\n"); }
+                    n++;
+                }
+            } catch (Throwable e) { ex.append("exit reasons: ").append(e).append('\n'); }
+            zipText(z, "exit-reasons.txt", ex.length() > 0 ? ex.toString() : "(none recorded)\n");
+            StringBuilder d = new StringBuilder();
+            try { android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0); d.append("app ").append(pi.versionName).append(" (").append(pi.getLongVersionCode()).append(")\n"); } catch (Exception ignored) {}
+            d.append("device ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("  board ").append(Build.BOARD).append("  hardware ").append(Build.HARDWARE);
+            if (Build.VERSION.SDK_INT >= 31) d.append("  soc ").append(Build.SOC_MODEL);
+            d.append("\nandroid ").append(Build.VERSION.RELEASE).append(" (sdk ").append(Build.VERSION.SDK_INT).append(")  build ").append(Build.DISPLAY).append('\n');
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE); android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi);
+                d.append("memory ").append(mi.totalMem >> 20).append(" MB, free ").append(mi.availMem >> 20).append(" MB, low ").append(mi.lowMemory).append(", threshold ").append(mi.threshold >> 20).append(" MB\n");
+                android.os.StatFs st = new android.os.StatFs(getFilesDir().getAbsolutePath());
+                d.append("storage free ").append(st.getAvailableBytes() >> 20).append(" MB of ").append(st.getTotalBytes() >> 20).append(" MB\n");
+            } catch (Throwable e) { d.append(e).append('\n'); }
+            d.append("\nsave folder (fs/savedata0):\n"); list(new File(getFilesDir(), "fs/savedata0"), "", d, 0);
+            zipText(z, "device.txt", d.toString());
+        }
+    }
+    /* a file, or its last 24 MB when it's longer (the end is where a crash is) */
+    private static void zipTail(java.util.zip.ZipOutputStream z, File f, String name) throws java.io.IOException {
+        if (!f.isFile()) return;
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
+            long n = r.length(), at = Math.max(0, n - (24L << 20)); r.seek(at);
+            z.putNextEntry(new java.util.zip.ZipEntry(name));
+            byte[] b = new byte[65536]; for (int k; (k = r.read(b)) > 0; ) z.write(b, 0, k);
+            z.closeEntry();
+        }
+    }
+    private static void zipText(java.util.zip.ZipOutputStream z, String name, String s) throws java.io.IOException {
+        z.putNextEntry(new java.util.zip.ZipEntry(name)); z.write(s.getBytes(java.nio.charset.StandardCharsets.UTF_8)); z.closeEntry();
+    }
+    private static void pump(java.io.InputStream i, java.io.OutputStream o, long max) throws java.io.IOException {
+        byte[] b = new byte[65536]; long done = 0; for (int k; done < max && (k = i.read(b)) > 0; done += k) o.write(b, 0, k);
+    }
+    private static void list(File dir, String at, StringBuilder d, int depth) {
+        File[] fs = dir.listFiles(); if (fs == null || depth > 4) return;
+        java.util.Arrays.sort(fs);
+        for (File f : fs) {
+            if (f.getName().equals(".community") && depth == 0) { d.append("  .community/ (levels)\n"); continue; }
+            if (f.isDirectory()) { d.append("  ").append(at).append(f.getName()).append("/\n"); list(f, at + f.getName() + "/", d, depth + 1); }
+            else d.append("  ").append(at).append(f.getName()).append("  ").append(f.length()).append("  ").append(new java.util.Date(f.lastModified())).append('\n');
+        }
     }
 
     private org.projectnativ.thor.ThorMotion motion;
@@ -338,7 +465,9 @@ public class NativActivity extends SDLActivity {
         put("RECOMP_GAME_NAME", GAME_NAME);
         put("RECOMP_METRICS", "1");
         put("RECOMP_THOR", "1");   // the AYN Thor layer: L2 rear touch, the felt pad (android/thor)
-        put("RECOMP_ONLINE", "0");          // never online, no PSN: the game plays as a Vita with its Wi-Fi off
+        // the Community answered on this Thor (packs' server.c) and other Thors on the same Wi-Fi: never the internet
+        // (no DHT, no relays), no PSN shown; a test's files/env.txt still decides
+        put("RECOMP_ONLINE", "1"); put("RECOMP_ONLINE_NO_DHT", "1"); put("RECOMP_ONLINE_OVERLAY", "0");
         put("RECOMP_THOR_TIER", org.projectnativ.thor.ThorBottom.lite() ? "lite" : "full");   // the first start's resolution (gfx_gpu.c)
         // the shader cache and the recorded recipes are resolved relative to the process's working directory, which on
         // Android is "/" (there is no chdir): mkdir("shader_cache") fails there and the port silently falls back to
