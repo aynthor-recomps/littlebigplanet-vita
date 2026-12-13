@@ -63,4 +63,35 @@ JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_motion(JNIEnv *env,
 /* the drawer open: the game holds still, as the desktop's menu does */
 JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_setPaused(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; overlay_set_paused(on); }
 JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_trigger(JNIEnv *env, jclass cls, jint k, jfloat v) { (void)env; (void)cls; window_thor_trigger(k, v); }
+/* the game's text-input dialog (sceImeDialog), typed on the bottom screen: null while none is up, else
+ * "seq<TAB>type<TAB>maxlen<TAB>multiline<TAB>password<TAB>title<TAB>text" (tabs in the title or text become spaces) */
+#include "commondlg.h"
+static jstring utf8_to_j(JNIEnv *env, const char *s) {
+	static uint8_t u[(IME_MAX_TEXT * 2 + 600) * 2]; const size_t n = cdlg_utf8_to_utf16(s, u, sizeof u / 2 - 1);
+	return (*env)->NewString(env, (const jchar *)u, (jsize)n);
+}
+JNIEXPORT jstring JNICALL Java_org_projectnativ_thor_ThorBridge_ime(JNIEnv *env, jclass cls) {
+	(void)cls; ImeDlgView v; static char b[IME_MAX_TEXT * 4 + 700];
+	const int k = imedlg_view(&v);
+	if (k) {
+		int n = snprintf(b, sizeof b, "%d\t%d\t%u\t%d\t%d\t", v.seq, v.type, v.maxlen, v.multiline, v.password);
+		for (const char *t = v.title; *t && n < (int)sizeof b - 2; t++) b[n++] = *t == '\t' || *t == '\n' ? ' ' : *t;
+		b[n++] = '\t';
+		for (const char *t = v.text ? v.text : ""; *t && n < (int)sizeof b - 1; t++) b[n++] = *t == '\t' ? ' ' : *t;
+		b[n] = 0;
+	}
+	imedlg_release();
+	return k ? utf8_to_j(env, b) : NULL;
+}
+static void j_to_utf8(JNIEnv *env, jstring s, char *out, size_t n) {
+	out[0] = 0; if (!s) return;
+	const jsize len = (*env)->GetStringLength(env, s); const jchar *c = (*env)->GetStringChars(env, s, 0);
+	if (c) { cdlg_utf16_to_utf8((const uint8_t *)c, (size_t)len, out, n); (*env)->ReleaseStringChars(env, s, c); }
+}
+JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_imeText(JNIEnv *env, jclass cls, jint seq, jstring text) {
+	(void)cls; static char b[IME_MAX_TEXT * 4 + 4]; j_to_utf8(env, text, b, sizeof b); imedlg_set_text(seq, b);
+}
+JNIEXPORT void JNICALL Java_org_projectnativ_thor_ThorBridge_imeAnswer(JNIEnv *env, jclass cls, jint seq, jboolean ok, jstring text) {
+	(void)cls; static char b[IME_MAX_TEXT * 4 + 4]; j_to_utf8(env, text, b, sizeof b); imedlg_answer(seq, ok, b);
+}
 #endif

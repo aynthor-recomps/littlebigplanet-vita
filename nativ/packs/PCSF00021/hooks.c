@@ -34,6 +34,7 @@ static void call_guest(Cpu *c, void (*f)(Cpu *), uint32_t r0) {
  * the levels they unlocked and the ones they played, stays as it is. The list stays until the game unlocks those levels,
  * so a save not yet written when the game was closed is locked again at the next start. */
 #define UNLOCK_MAX 1024
+#define LBP_MOON_FLAGS 0x1ff8cu
 static uint32_t ul_ids[UNLOCK_MAX]; static int ul_n = -1, ul_ours;
 static const char *ul_path(char *buf, size_t n) { return host_path_str("savedata0:.thor_unlocked", buf, n); }
 static void ul_load(void) {
@@ -61,11 +62,43 @@ static void unlock_levels(Cpu *c) {
 	if (now < next) return;
 	next = now + 60;
 	ul_load();
-	const int on = settings_int("thor_unlock_all", 0);
-	if (!on && !ul_n) return;
+	const int on = settings_int("thor_unlock_all", 0), moon = settings_int("thor_moon", 0);
+	if (!on && !ul_n && !moon && !getenv("RECOMP_LBP_DUMP")) return;
 	Cpu k = *c; fn_811603d2(c); const uint32_t g = c->r[0]; { uint32_t stop = c->stop; *c = k; c->stop = stop; }
 	const uint32_t me = g ? RD32(g) : 0, a = me ? RD32(me + 0x230) : 0, n = me ? RD32(me + 0x234) : 0, game = RD32(0x818ff2ecu);
+	/* "Unlock the Moon" (thor_moon), asked once and for good: the player's progression flags (Profile's
+	 * ELBP2GameProgressionFlags, a mask at +0x344 of the player state, set the way fn_811902c2 sets them: the state marked
+	 * changed, +0x3f bit 0, so the game saves it) get the ones the story would give: ME 0x4 and COMMUNITY 0x8 -- the Pod
+	 * shows My Levels (the moon) only with both -- and the Popit's, 0x80 to 0x10000 (the create tools among them). Only
+	 * added, never taken away; the network ones (stream, store, network play) stay as they are. */
+	if (moon && me && (RD32(me + 0x344) & LBP_MOON_FLAGS) != LBP_MOON_FLAGS) {
+		WR32(me + 0x344, RD32(me + 0x344) | LBP_MOON_FLAGS); WR8(me + 0x3f, RD8(me + 0x3f) | 1);
+		fprintf(stderr, "    lbp: the moon unlocked (progression flags 0x%x)\n", RD32(me + 0x344));
+	}
+	if (!on && !ul_n && !getenv("RECOMP_LBP_DUMP")) return;
 	if (!a || !n || n > 4096 || !game) return;
+	{ static int dumped; if (!dumped && getenv("RECOMP_LBP_DUMP")) { dumped = 1;   /* test: each level record of the player */
+		for (uint32_t i = 0; i < n; i++) { const uint32_t e = a + i * 0xa8; char hx[0xa8 * 2 + 1];
+			for (int b = 0; b < 0xa8; b++) snprintf(hx + b * 2, 3, "%02x", RD8(e + b));
+			fprintf(stderr, "    lbpdump %u: %s\n", i, hx); }
+		fprintf(stderr, "    lbpdump me+0x00..0x60:"); for (int b = 0; b < 0x60; b += 4) fprintf(stderr, " %08x", RD32(me + b)); fprintf(stderr, "\n"); } }
+	{ static int done; if (!done && getenv("RECOMP_LBP_COMPLETE")) { done = 1;   /* test: every story level finished once */
+		uint32_t ts = 0, k = 0;
+		for (uint32_t i = 0; i < n; i++) { const uint32_t e = a + i * 0xa8; if (RD32(e) == 0 && RD32(e + 8) > ts) ts = RD32(e + 8); }
+		for (uint32_t i = 0; i < n; i++) { const uint32_t e = a + i * 0xa8; if (RD32(e) != 0 || !RD32(e + 4)) continue;
+			if (!RD32(e + 8)) { WR32(e + 8, ts); WR32(e + 12, 0); }
+			if (!RD16(e + 0x48)) WR16(e + 0x48, 1);
+			if (!RD16(e + 0x4a)) WR16(e + 0x4a, 1);
+			if (!RD16(e + 0x4e)) { WR16(e + 0x4e, 1); k++; } }
+		WR8(me + 0x3f, RD8(me + 0x3f) | 1);
+		fprintf(stderr, "    lbp: %u story levels marked finished\n", k); } }
+	{ static int shown; if (!shown && getenv("RECOMP_LBP_DUMP")) { shown = 1;
+		fprintf(stderr, "    lbp: player 0x%x +0x3d %u +0x58c %u +0x334 %u +0x220 0x%x\n", me, RD8(me + 0x3d), RD8(me + 0x58c), RD32(me + 0x334), RD32(me + 0x220));
+		fprintf(stderr, "    lbp: progression flags +0x344 = 0x%x\n", RD32(me + 0x344));
+		const char *fl = getenv("RECOMP_LBP_FLAGS"); if (fl) { WR32(me + 0x344, *fl == '=' ? (uint32_t)strtoul(fl + 1, 0, 16) : RD32(me + 0x344) | (uint32_t)strtoul(fl, 0, 16)); WR8(me + 0x3f, RD8(me + 0x3f) | 1);
+			fprintf(stderr, "    lbp: progression flags now 0x%x\n", RD32(me + 0x344)); }
+		const char *st = getenv("RECOMP_LBP_STAGE"); if (st) { WR32(me + 0x334, (uint32_t)atoi(st)); WR8(me + 0x3f, RD8(me + 0x3f) | 1);
+			fprintf(stderr, "    lbp: +0x334 set to %u\n", RD32(me + 0x334)); } } }
 	int changed = 0; uint32_t unlocked = 0, locked = 0;
 	for (uint32_t i = 0; i < n; i++) {
 		const uint32_t e = a + i * 0xa8, id = RD32(e + 4);

@@ -78,8 +78,42 @@ public class NativActivity extends SDLActivity {
         thor = new org.projectnativ.thor.ThorBottom(this);
         thor.start();
         motion = new org.projectnativ.thor.ThorMotion(this);
+        org.projectnativ.thor.ThorBottom.pickPicture = this::pickPicture;
     }
     private org.projectnativ.thor.ThorBottom thor;
+
+    /* the player's own picture for the bottom screen's pad or its background: the system's picker on this screen (the bottom
+     * one is covered by the pad), the picture turned as it was taken, cut down to 1600 px and kept as files/thor_<which>.jpg */
+    private static final int PICK_PICTURE = 4712;
+    private String picking;
+    private void pickPicture(String which) {
+        picking = which;
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        try { startActivityForResult(i, PICK_PICTURE, android.app.ActivityOptions.makeBasic().setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY).toBundle()); } catch (Exception e) { Log.e(TAG, "no picture picker", e); }
+    }
+    @Override
+    protected void onActivityResult(int req, int res, android.content.Intent data) {
+        if (req != PICK_PICTURE) { super.onActivityResult(req, res, data); return; }
+        final String which = picking;
+        if (res != RESULT_OK || data == null || data.getData() == null || which == null) return;
+        final android.net.Uri uri = data.getData();
+        new Thread(() -> {
+            try {
+                android.graphics.Bitmap b;
+                if (Build.VERSION.SDK_INT >= 28) b = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(getContentResolver(), uri), (dec, info, src) -> {
+                    dec.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int m = Math.max(info.getSize().getWidth(), info.getSize().getHeight()); if (m > 3200) dec.setTargetSampleSize(m / 1600);
+                });
+                else b = android.provider.MediaStore.Images.Media.getBitmap(getContentResolver(), uri);
+                float s = Math.min(1f, 1600f / Math.max(b.getWidth(), b.getHeight()));
+                if (s < 1f) b = android.graphics.Bitmap.createScaledBitmap(b, Math.max(1, Math.round(b.getWidth() * s)), Math.max(1, Math.round(b.getHeight() * s)), true);
+                File f = new File(getFilesDir(), "thor_" + which + ".jpg"), t = new File(getFilesDir(), "thor_" + which + ".part");
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(t)) { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, o); }
+                if (t.renameTo(f)) { Runnable r = org.projectnativ.thor.ThorBottom.pictureChanged; if (r != null) runOnUiThread(r); }
+            } catch (Throwable e) { Log.e(TAG, "picture", e); }
+        }, "picture").start();
+    }
+
     private org.projectnativ.thor.ThorMotion motion;
 
     /* The Thor's L2 and R2, read here as well as by SDL: a trigger pressed on its own (no stick moving) reached SDL only with
@@ -236,6 +270,14 @@ public class NativActivity extends SDLActivity {
             File dir = getExternalFilesDir(null);
             if (dir == null) dir = getFilesDir();
             File log = new File(dir, "nativ.log");
+            if (log.length() > 0) {   /* (the run before: kept, and kept again under crashes/ when it ended in one) */
+                File prev = new File(dir, "nativ-prev.log"); prev.delete(); log.renameTo(prev);
+                if (crashed(prev)) {
+                    File cd = new File(dir, "crashes"); cd.mkdirs();
+                    File[] old = cd.listFiles(); if (old != null && old.length >= 5) { java.util.Arrays.sort(old); for (int i = 0; i <= old.length - 5; i++) old[i].delete(); }
+                    copy(prev, new File(cd, "crash-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date(prev.lastModified())) + ".log"));
+                }
+            }
             FileDescriptor fd = Os.open(log.getAbsolutePath(),
                     OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_TRUNC, 0666);
             Os.dup2(fd, 1);
@@ -245,6 +287,20 @@ public class NativActivity extends SDLActivity {
         } catch (Exception e) {
             Log.e(TAG, "stdio redirect", e);
         }
+    }
+
+    /* a log that ends in a crash: the runtime's "== crash" line in its last 64 KiB */
+    private static boolean crashed(File f) {
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
+            long n = r.length(), at = Math.max(0, n - 65536); byte[] b = new byte[(int) (n - at)]; r.seek(at); r.readFully(b);
+            String t = new String(b, java.nio.charset.StandardCharsets.UTF_8);
+            return t.contains("== crash") || t.contains("Fatal signal");
+        } catch (Exception e) { return false; }
+    }
+    private static void copy(File a, File b) {
+        try (java.io.FileInputStream i = new java.io.FileInputStream(a); java.io.FileOutputStream o = new java.io.FileOutputStream(b)) {
+            byte[] buf = new byte[65536]; for (int n; (n = i.read(buf)) > 0; ) o.write(buf, 0, n);
+        } catch (Exception ignored) {}
     }
 
     @Override

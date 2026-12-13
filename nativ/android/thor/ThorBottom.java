@@ -21,6 +21,11 @@ public final class ThorBottom implements DisplayManager.DisplayListener {
     private final DisplayManager dm;
     private Presentation shown;
 
+    /* the player's own picture for the pad ("pad") or around it ("board"): the system's picker, opened by the game's window
+     * (NativActivity); the picture is kept in files/thor_<which>.jpg and the pad told when it has changed */
+    public static java.util.function.Consumer<String> pickPicture;
+    public static volatile Runnable pictureChanged;
+
     public ThorBottom(Activity a) {
         activity = a;
         dm = (DisplayManager) a.getSystemService(Context.DISPLAY_SERVICE);

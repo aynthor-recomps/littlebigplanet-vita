@@ -177,6 +177,52 @@ index bed2cc7..24db329 100644
  /* IEEE half precision (FPSCR.AHP = 0): to single exactly; from single rounding to nearest even,
   * overflow to infinity; a NaN becomes the default NaN either way (the console runs FPSCR.DN = 1,
   * and NEON always does: insnsweep.py found the payload carried through) */
+diff --git a/runtime/audio/audioin.c b/runtime/audio/audioin.c
+index 88884c8..225315a 100644
+--- a/runtime/audio/audioin.c
++++ b/runtime/audio/audioin.c
+@@ -26,14 +26,18 @@ void audio_wait_guest_at(uint64_t *vnext, uint32_t i, uint64_t len);   /* displa
+ #define AUDIO_IN_ERROR_PORT_FULL         0x80260107u
+ #define AUDIO_IN_ERROR_NOT_OPENED        0x80260109u
+ 
+-static uint32_t in_len[2], in_freq[2];   /* per port (VOICE, RAW): samples per input, 0 while closed; samples a second */
+-static uint64_t in_next[2], in_vnext[2];   /* when its next input is due: host microseconds, guest microseconds */
++/* the ports: a game may open the same type more than once (LittleBigPlanet keeps one VOICE port open for its voice chat
++ * and opens another for its sound recorder -- refused with PORT_FULL, the recorder said "You must enable the microphone"),
++ * so each open gets a port of its own, all silent */
++#define IN_PORTS 8
++static uint32_t in_len[IN_PORTS], in_freq[IN_PORTS];   /* per port: samples per input, 0 while closed; samples a second */
++static uint64_t in_next[IN_PORTS], in_vnext[IN_PORTS];   /* when its next input is due: host microseconds, guest microseconds */
+ 
+ static void h_audio_in_open(Cpu *c) {   /* (port type, grain in samples, frequency, format) -> the port */
+-	const uint32_t k = A0 == 0 ? 0 : A0 == 2 ? 1 : 2;
+-	if (k > 1) { RET(AUDIO_IN_ERROR_INVALID_PORT_TYPE); return; }
+-	if (in_len[k]) { RET(AUDIO_IN_ERROR_PORT_FULL); return; }   /* (that type's port is open already) */
++	if (A0 != 0 && A0 != 2) { RET(AUDIO_IN_ERROR_INVALID_PORT_TYPE); return; }
+ 	if (!A1 || A1 > 4096) { RET(AUDIO_IN_ERROR_INVALID_SIZE); return; }
++	uint32_t k = 0; while (k < IN_PORTS && in_len[k]) k++;
++	if (k == IN_PORTS) { RET(AUDIO_IN_ERROR_PORT_FULL); return; }
+ 	in_freq[k] = A2 ? A2 : 16000; in_next[k] = in_vnext[k] = 0;
+ 	in_len[k] = A1;   /* (last: the port is open from here) */
+ 	fprintf(stderr, "    audio in port %u (type %u): %u samples at %u Hz, silent\n", k + 1, A0, A1, in_freq[k]);
+@@ -41,7 +45,7 @@ static void h_audio_in_open(Cpu *c) {   /* (port type, grain in samples, frequen
+ }
+ static void h_audio_in_input(Cpu *c) {   /* (port, buffer of grain 16-bit mono samples) */
+ 	const uint32_t k = A0 - 1;
+-	if (k > 1) { RET(AUDIO_IN_ERROR_INVALID_PORT); return; }
++	if (k >= IN_PORTS) { RET(AUDIO_IN_ERROR_INVALID_PORT); return; }
+ 	if (!in_len[k]) { RET(AUDIO_IN_ERROR_NOT_OPENED); return; }
+ 	if (!A1) { RET(AUDIO_IN_ERROR_INVALID_POINTER); return; }
+ 	memset(G(A1), 0, in_len[k] * 2u);
+@@ -55,7 +59,7 @@ static void h_audio_in_input(Cpu *c) {   /* (port, buffer of grain 16-bit mono s
+ }
+ static void h_audio_in_release(Cpu *c) {
+ 	const uint32_t k = A0 - 1;
+-	if (k > 1) { RET(AUDIO_IN_ERROR_INVALID_PORT); return; }
++	if (k >= IN_PORTS) { RET(AUDIO_IN_ERROR_INVALID_PORT); return; }
+ 	if (!in_len[k]) { RET(AUDIO_IN_ERROR_NOT_OPENED); return; }
+ 	in_len[k] = 0;
+ 	RET(0);
 diff --git a/runtime/audio/ngs.c b/runtime/audio/ngs.c
 index 38ca1d6..a15360e 100644
 --- a/runtime/audio/ngs.c
@@ -397,7 +443,7 @@ index aa2039a..1634782 100644
      r = subprocess.run(link)
      if r.returncode: return r.returncode
 diff --git a/runtime/core/apputil.c b/runtime/core/apputil.c
-index 2d855c3..4ab5af9 100644
+index 2d855c3..840d1ea 100644
 --- a/runtime/core/apputil.c
 +++ b/runtime/core/apputil.c
 @@ -54,9 +54,19 @@ static void h_net_dlg_result(Cpu *c) {
@@ -420,6 +466,114 @@ index 2d855c3..4ab5af9 100644
  	RET(0);
  }
  static void h_is_game(Cpu *c) { RET(1); }
+@@ -703,6 +713,85 @@ void imedlg_answer(int seq, int ok, const char *text) {
+ 	if (ime.open && seq == ime.seq && ime.status == ST_RUNNING) { if (ok) ime_ok(text); else ime_finish(1, 1, "cancelled"); }
+ 	pthread_mutex_unlock(&ime_mu);
+ }
++/* ---- the inline keyboard (sceIme): the game draws its own text box and the system's keyboard types into the game's
++ * buffer, telling the game through its event handler (called from sceImeUpdate, on the game's thread). SceImeParam:
++ * type +0x14, option +0x18 (1 multiline), arg +0x20, handler +0x24, initialText +0x2c, maxTextLength +0x30,
++ * inputTextBuffer +0x34 (UTF-16), enterLabel +0x38. SceImeEvent: id +0 (0 OPEN, 1 UPDATE_TEXT, 2 UPDATE_CARET, 3
++ * CHANGE_SIZE, 4 PRESS_CLOSE, 5 PRESS_ENTER), then for UPDATE_TEXT preeditIndex +4, preeditLength +8, caretIndex +0xc.
++ * Here it is the text-input dialog's state (the overlay's card; on the Thor the bottom screen's keyboard), with the game's
++ * buffer as the dialog's: each change typed is written to it and sent as UPDATE_TEXT, OK is PRESS_ENTER and Cancel
++ * PRESS_CLOSE. LittleBigPlanet names things and types values this way (its creative tools); unimplemented, the stub said
++ * yes and no key ever came, so the game waited for one with no way out. */
++static struct { int open, seq, done; uint32_t handler, arg, buf, maxlen, ev; char last[IME_MAX_TEXT * 4 + 4]; } im;
++static void h_imeopen(Cpu *c) {
++	const uint32_t P = A0;
++	if (!P) { RET(0x80100700u); return; }
++	const uint32_t handler = RD32(P + 0x24), init = RD32(P + 0x2c), maxlen = RD32(P + 0x30), buf = RD32(P + 0x34);
++	if (!handler || !buf || !maxlen || maxlen > IME_MAX_TEXT) { RET(0x80100700u); return; }
++	if (!im.ev) im.ev = guest_alloc(0x40, 8);
++	pthread_mutex_lock(&ime_mu);
++	ime.open = 1; ime.status = ST_RUNNING; ime.result = 0; ime.button = 0; ime.polls = 0; ime.seq++;
++	ime.type = (int)RD32(P + 0x14); ime.multiline = RD32(P + 0x18) & 1; ime.password = 0;
++	ime.label = G(P)[0x38] <= 3 ? G(P)[0x38] : 0; ime.maxlen = maxlen; ime.out = buf; ime.title[0] = 0;
++	ime.text[0] = 0; cdlg_utf16_to_utf8(G(init ? init : buf), maxlen, ime.text, sizeof ime.text);
++	if (init) cdlg_utf8_to_utf16(ime.text, G(buf), maxlen);   /* (the buffer starts as the initial text) */
++	im.open = 1; im.done = 0; im.seq = ime.seq; im.handler = handler; im.arg = RD32(P + 0x20); im.buf = buf; im.maxlen = maxlen;
++	snprintf(im.last, sizeof im.last, "%s", ime.text);
++	fprintf(stderr, "    ime (inline): up to %u characters, type %d, starts with \"%s\"\n", maxlen, ime.type, ime.text);
++	pthread_mutex_unlock(&ime_mu);
++	RET(0);
++}
++static void im_event(Cpu *c, uint32_t id, uint32_t caret) {
++	memset(G(im.ev), 0, 0x40); WR32(im.ev, id); WR32(im.ev + 0xc, caret);
++	guest_call(c, im.handler, im.arg, im.ev);
++}
++static void h_imeupdate(Cpu *c) {
++	if (!im.open) { RET(0x80100701u); return; }   /* (not open) */
++	static char now[IME_MAX_TEXT * 4 + 4];
++	pthread_mutex_lock(&ime_mu);
++	const int mine = ime.open && ime.seq == im.seq, st = ime.status, res = ime.result;
++	if (mine && !im.done && sd_auto() && st == ST_RUNNING && ++ime.polls >= 3) { const char *e = getenv("RECOMP_IME_TEXT"); ime_ok(e ? e : ime.text); }
++	snprintf(now, sizeof now, "%s", ime.text);
++	const int fin = mine && !im.done && ime.status == ST_FINISHED, ok = fin && ime.result == 0;
++	if (fin) im.done = 1;
++	pthread_mutex_unlock(&ime_mu);
++	(void)st; (void)res;
++	if (!mine || (im.done && !fin)) { RET(0); return; }
++	if (fin) {
++		if (ok) { const size_t n = cdlg_utf8_to_utf16(now, G(im.buf), im.maxlen); im_event(c, 1, (uint32_t)n); im_event(c, 5, (uint32_t)n); }   /* (ime_ok wrote the buffer; the game told of it, then Enter) */
++		else im_event(c, 4, 0);
++	} else if (strcmp(now, im.last)) {   /* typed: into the game's buffer, and the game told */
++		snprintf(im.last, sizeof im.last, "%s", now);
++		const size_t n = cdlg_utf8_to_utf16(now, G(im.buf), im.maxlen);
++		im_event(c, 1, (uint32_t)n);
++	}
++	RET(0);
++}
++static void h_imeclose(Cpu *c) {
++	pthread_mutex_lock(&ime_mu);
++	if (im.open && ime.seq == im.seq) { ime.open = 0; ime.status = ST_NONE; }
++	im.open = 0;
++	pthread_mutex_unlock(&ime_mu);
++	RET(0);
++}
++static void h_imesettext(Cpu *c) {   /* (text, length): the game changed the text itself */
++	pthread_mutex_lock(&ime_mu);
++	if (im.open && ime.seq == im.seq && A0) { cdlg_utf16_to_utf8(G(A0), A1 < im.maxlen ? A1 : im.maxlen, ime.text, sizeof ime.text); snprintf(im.last, sizeof im.last, "%s", ime.text); }
++	pthread_mutex_unlock(&ime_mu);
++	RET(0);
++}
++static void h_ime_ok0(Cpu *c) { RET(0); }   /* sceImeSetCaret, sceImeSetPreeditGeometry: the keyboard has no caret of its own to move */
++
++/* the Thor: the text as the player types it on the bottom screen's keyboard, for the top screen's card to show (cut to the
++ * game's limit; the answer still comes through imedlg_answer) */
++void imedlg_set_text(int seq, const char *text) {
++	pthread_mutex_lock(&ime_mu);
++	if (ime.open && seq == ime.seq && ime.status == ST_RUNNING) {
++		uint8_t u[(IME_MAX_TEXT + 1) * 2]; const size_t n = cdlg_utf8_to_utf16(text ? text : "", u, ime.maxlen);
++		cdlg_utf16_to_utf8(u, n, ime.text, sizeof ime.text);
++	}
++	pthread_mutex_unlock(&ime_mu);
++}
+ int cdlg_active(void) {
+ 	pthread_mutex_lock(&md_mu); const int m = md.open && md.status == ST_RUNNING && md.nbtn; pthread_mutex_unlock(&md_mu);
+ 	pthread_mutex_lock(&ime_mu); const int i = ime.open && ime.status == ST_RUNNING; pthread_mutex_unlock(&ime_mu);
+@@ -850,6 +939,8 @@ const HleEntry hle_apputil[] = {
+ 	{"sceMsgDialogProgressBarInc", h_msg_bar_inc}, {"sceMsgDialogProgressBarSetValue", h_msg_bar_set}, {"sceMsgDialogProgressBarSetMsg", h_msg_bar_msg},
+ 	{"sceImeDialogInit", h_ime_init}, {"sceImeDialogGetStatus", h_ime_status}, {"sceImeDialogGetResult", h_ime_result},
+ 	{"sceImeDialogTerm", h_ime_term}, {"sceImeDialogAbort", h_ime_abort},
++	{"sceImeOpen", h_imeopen}, {"sceImeUpdate", h_imeupdate}, {"sceImeClose", h_imeclose}, {"sceImeSetText", h_imesettext},
++	{"sceImeSetCaret", h_ime_ok0}, {"sceImeSetPreeditGeometry", h_ime_ok0},
+ 	{"SceCommonDialog_33626E2C", h_eula_dlg_init}, {"SceCommonDialog_B7D4C911", h_eula_dlg_status},
+ 	{"SceCommonDialog_D1858A78", h_eula_dlg_result}, {"SceCommonDialog_BEBAEF25", h_eula_dlg_term}, {"SceCommonDialog_B55CF0E3", h_eula_dlg_term},
+ 	{"sceCommonDialogUpdate", h_zero},
+diff --git a/runtime/core/commondlg.h b/runtime/core/commondlg.h
+index b10889f..3607d3e 100644
+--- a/runtime/core/commondlg.h
++++ b/runtime/core/commondlg.h
+@@ -105,6 +105,8 @@ int imedlg_view(ImeDlgView *v);
+ void imedlg_release(void);
+ /* the player's answer to dialog `seq`: OK with the text (UTF-8, cut to the game's maxTextLength), or cancelled */
+ void imedlg_answer(int seq, int ok, const char *text);
++/* the Thor's bottom-screen keyboard: the text typed so far, shown on the top screen's card */
++void imedlg_set_text(int seq, const char *text);
+ 
+ /* one of these two is waiting on the player's keys and pad (window.c then routes them to the overlay) */
+ int cdlg_active(void);
 diff --git a/runtime/core/hooks.h b/runtime/core/hooks.h
 index 556a69c..39e985e 100644
 --- a/runtime/core/hooks.h
@@ -3095,6 +3249,75 @@ index 8b1dde9..33e7dbb 100644
  /* the rotation matrix of a quaternion (x, y, z, w), rows as SceFMatrix4 stores them (x, y, z, w rows
   * of four floats, the last row and column the identity's) */
  void motion_matrix(const float quat[4], float m[16]) {
+diff --git a/runtime/media/video.c b/runtime/media/video.c
+index a88df54..ab6446e 100644
+--- a/runtime/media/video.c
++++ b/runtime/media/video.c
+@@ -41,30 +41,57 @@ static int video_log(void) { static int v = -1; if (v < 0) v = getenv("RECOMP_VI
+ 
+ /* ---- the codec engine's memory: the caller hands over a block it allocated (sceCodecEngineOpenUnmapMemBlock)
+  * and takes the decoder's and the library's working memory from it; the host decoder keeps its own, so this
+- * only has to hand out aligned, non-overlapping ranges of that block */
+-typedef struct { uint32_t base, size, used; int open; } UnmapBlock;
++ * only has to hand out aligned, non-overlapping ranges of that block -- and take them back: a game that keeps one
++ * block open and makes a decoder for each film (LittleBigPlanet: a block at boot, a decoder per tutorial film on a
++ * level's screen) frees and allocates again and again. With the ranges never coming back (a bump pointer, before
++ * 2026-12-13) the block ran out after a few films: no decoder, a black screen in the level, then the game's own
++ * failures. Each block keeps its ranges in address order and an allocation takes the first gap that fits. */
++#define CE_RANGES 64
++typedef struct { uint32_t base, size; int open, n; uint32_t at[CE_RANGES], len[CE_RANGES]; } UnmapBlock;
+ static UnmapBlock blocks[8];
+ static pthread_mutex_t blocks_mx = PTHREAD_MUTEX_INITIALIZER;
+ static void h_ce_open(Cpu *c) {
+ 	uint32_t addr = A0, size = A1; int id = -1;
+ 	pthread_mutex_lock(&blocks_mx);
+-	for (int i = 0; i < 8; i++) if (!blocks[i].open) { blocks[i] = (UnmapBlock){addr, size, 0, 1}; id = i; break; }
++	for (int i = 0; i < 8; i++) if (!blocks[i].open) { memset(&blocks[i], 0, sizeof blocks[i]); blocks[i].base = addr; blocks[i].size = size; blocks[i].open = 1; id = i; break; }
+ 	pthread_mutex_unlock(&blocks_mx);
+ 	if (video_log()) fprintf(stderr, "video: codec engine block %d at %#x, %#x bytes\n", id, addr, size);
+ 	RET(id < 0 ? SCE_AVCDEC_ERROR_OUT_OF_MEMORY : (uint32_t)(id + 1));
+ }
+ static void h_ce_alloc(Cpu *c) {
+ 	uint32_t id = A0 - 1, size = A1, align = A2 ? A2 : 1, a = 0;
++	if (align & (align - 1)) align = 1;
+ 	pthread_mutex_lock(&blocks_mx);
+-	if (id < 8 && blocks[id].open) {
++	if (id < 8 && blocks[id].open && size && blocks[id].n < CE_RANGES) {
+ 		UnmapBlock *b = &blocks[id];
+-		uint32_t at = (b->base + b->used + align - 1) & ~(align - 1);
+-		if (at + size <= b->base + b->size) { a = at; b->used = at + size - b->base; }
++		uint32_t from = b->base;
++		for (int i = 0; i <= b->n; i++) {   /* the gap before range i (the last: up to the block's end) */
++			const uint32_t to = i < b->n ? b->at[i] : b->base + b->size, at = (from + align - 1) & ~(align - 1);
++			if (at >= from && at <= to && to - at >= size) {
++				memmove(&b->at[i + 1], &b->at[i], (size_t)(b->n - i) * 4); memmove(&b->len[i + 1], &b->len[i], (size_t)(b->n - i) * 4);
++				b->at[i] = at; b->len[i] = size; b->n++; a = at; break;
++			}
++			if (i < b->n) from = b->at[i] + b->len[i];
++		}
+ 	}
+ 	pthread_mutex_unlock(&blocks_mx);
++	if (video_log() || (!a && size)) fprintf(stderr, "video: codec engine block %u: %#x bytes (align %#x) -> %#x\n", id + 1, size, align, a);
+ 	RET(a);
+ }
+-static void h_ce_free(Cpu *c) { RET(0); }   /* (the ranges go with the block) */
++static void h_ce_free(Cpu *c) {   /* (block, address) */
++	uint32_t id = A0 - 1, addr = A1; int found = 0;
++	pthread_mutex_lock(&blocks_mx);
++	if (id < 8 && blocks[id].open) {
++		UnmapBlock *b = &blocks[id];
++		for (int i = 0; i < b->n; i++) if (b->at[i] == addr) {
++			memmove(&b->at[i], &b->at[i + 1], (size_t)(b->n - i - 1) * 4); memmove(&b->len[i], &b->len[i + 1], (size_t)(b->n - i - 1) * 4);
++			b->n--; found = 1; break;
++		}
++	}
++	pthread_mutex_unlock(&blocks_mx);
++	if (!found && video_log()) fprintf(stderr, "video: codec engine block %u: %#x was not allocated\n", id + 1, addr);
++	RET(0);
++}
+ static void h_ce_close(Cpu *c) {
+ 	uint32_t id = A0 - 1;
+ 	pthread_mutex_lock(&blocks_mx);
 diff --git a/runtime/net/net.c b/runtime/net/net.c
 index e533607..9bd6b53 100644
 --- a/runtime/net/net.c
@@ -3221,11 +3444,53 @@ index f051b47..7417d1e 100644
  #endif
  }
  
+diff --git a/runtime/tests/README.md b/runtime/tests/README.md
+index 785f6ca..6eb6d4a 100644
+--- a/runtime/tests/README.md
++++ b/runtime/tests/README.md
+@@ -149,7 +149,7 @@ It prints `all passed`.
+ 
+ ## The microphone: `audioin_test.c`
+ 
+-Checks `runtime/audio/audioin.c`, the silent microphone: a port of each type opens, a second one of a type and an
++Checks `runtime/audio/audioin.c`, the silent microphone: a port of each type opens, a second one of a type too (up to eight ports), and an
+ unknown type or size are refused with the console's errors, an input hands back exactly its grain of silence, ten
+ inputs take ten buffers' time on the host clock, and under the fixed clock the wait goes to the guest clock's pacing
+ instead. Release, a port that isn't open or isn't one, and a null buffer are checked too.
+diff --git a/runtime/tests/audioin_test.c b/runtime/tests/audioin_test.c
+index 213c5d1..623fb28 100644
+--- a/runtime/tests/audioin_test.c
++++ b/runtime/tests/audioin_test.c
+@@ -36,17 +36,21 @@ enum { BUF = 0x81000000 };
+ 
+ static void test_ports(void) {
+ 	CHECKEQ(call(h_audio_in_open, 4, 0, 256, 16000, 0), 1);   /* VOICE */
+-	CHECKEQ(call(h_audio_in_open, 4, 0, 256, 16000, 0), AUDIO_IN_ERROR_PORT_FULL);
++	CHECKEQ(call(h_audio_in_open, 4, 0, 256, 16000, 0), 2);   /* VOICE again (LittleBigPlanet's voice chat and its recorder): a port of its own */
++	CHECKEQ(call(h_audio_in_release, 1, 2), 0);
+ 	CHECKEQ(call(h_audio_in_open, 4, 2, 256, 48000, 0), 2);   /* RAW */
++	for (int i = 3; i <= 8; i++) CHECKEQ(call(h_audio_in_open, 4, 0, 256, 16000, 0), (uint32_t)i);
++	CHECKEQ(call(h_audio_in_open, 4, 0, 256, 16000, 0), AUDIO_IN_ERROR_PORT_FULL);   /* (eight at most) */
++	for (int i = 3; i <= 8; i++) CHECKEQ(call(h_audio_in_release, 1, i), 0);
+ 	CHECKEQ(call(h_audio_in_open, 4, 1, 256, 16000, 0), AUDIO_IN_ERROR_INVALID_PORT_TYPE);
+ 	CHECKEQ(call(h_audio_in_status, 1, 1), 0);   /* not muted */
+ 	CHECKEQ(call(h_audio_in_adopt, 1, 0), 1); CHECKEQ(call(h_audio_in_adopt, 1, 2), 1); CHECKEQ(call(h_audio_in_adopt, 1, 1), 0);
+ 	CHECKEQ(call(h_audio_in_release, 1, 2), 0);
+ 	CHECKEQ(call(h_audio_in_release, 1, 2), AUDIO_IN_ERROR_NOT_OPENED);
+-	CHECKEQ(call(h_audio_in_release, 1, 3), AUDIO_IN_ERROR_INVALID_PORT);
++	CHECKEQ(call(h_audio_in_release, 1, 9), AUDIO_IN_ERROR_INVALID_PORT);
+ 	CHECKEQ(call(h_audio_in_open, 4, 2, 0, 48000, 0), AUDIO_IN_ERROR_INVALID_SIZE);
+ 	CHECKEQ(call(h_audio_in_input, 2, 2, BUF), AUDIO_IN_ERROR_NOT_OPENED);
+-	CHECKEQ(call(h_audio_in_input, 2, 3, BUF), AUDIO_IN_ERROR_INVALID_PORT);
++	CHECKEQ(call(h_audio_in_input, 2, 9, BUF), AUDIO_IN_ERROR_INVALID_PORT);
+ 	CHECKEQ(call(h_audio_in_input, 2, 1, 0), AUDIO_IN_ERROR_INVALID_POINTER);
+ }
+ static void test_silence(void) {   /* port 1 (VOICE, 256 samples) is open */
 diff --git a/runtime/ui/overlay.cpp b/runtime/ui/overlay.cpp
-index 276150e..dfcf4c1 100644
+index 276150e..c72e92c 100644
 --- a/runtime/ui/overlay.cpp
 +++ b/runtime/ui/overlay.cpp
-@@ -51,6 +51,11 @@
+@@ -51,11 +51,17 @@
  #include "commondlg.h"
  #include "savedlg.h"
  #include "ui_theme.h"
@@ -3237,7 +3502,13 @@ index 276150e..dfcf4c1 100644
  #include "languages.h"
  #define STBI_NO_STDIO
  #include "third_party/stb/stb_image.h"   /* (its implementation: runtime/media/jpeg.c) */
-@@ -70,6 +75,8 @@ extern "C" {
+ #include "prompts_png.h"                 /* third_party/kenney-prompts/prompts.png as bytes (runtime/build.py writes it) */
+ #include <atomic>
++#include <string>
+ #include <cfloat>
+ #include <cmath>
+ #include <cstdio>
+@@ -70,6 +76,8 @@ extern "C" {
  int net_online(void); const char *net_online_needs(void);
  /* display.c */
  void display_set_paused(int on);
@@ -3246,7 +3517,7 @@ index 276150e..dfcf4c1 100644
  /* window.c */
  int window_get_aspect(void); void window_set_aspect(int mode);
  int window_get_fullscreen(void); void window_set_fullscreen(int on);
-@@ -84,7 +91,7 @@ int gfx_gpu_hud_supported(void);   /* the game names its HUD draws (RECOMP_HUD_D
+@@ -84,7 +92,7 @@ int gfx_gpu_hud_supported(void);   /* the game names its HUD draws (RECOMP_HUD_D
  int gfx_gpu_ssao_supported(void);   /* the game names its main 3D scene (RECOMP_SSAO): the ambient occlusion rows apply */
  int gfx_gpu_fsr_supported(void);   /* the game's pack verified FSR 3.1 (RECOMP_FSR_SUPPORTED): the anti-aliasing row offers it */
  int gfx_gpu_target_scale_supported(void);   /* the game names buffers it draws below the screen's resolution (RECOMP_TARGET_SCALE) */
@@ -3255,7 +3526,7 @@ index 276150e..dfcf4c1 100644
  int display_pstv_looked(void);   /* display.c: the game asked for a PS TV's pad (the controller layout row applies) */
  /* window.c: the swapchain's size in pixels (0 x 0 before the first frame); wider aspect support */
  void window_pixel_size(uint32_t *w, uint32_t *h);
-@@ -131,7 +138,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
+@@ -131,7 +139,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
  	ImGuiIO &io = ImGui::GetIO();
  	io.IniFilename = nullptr;   /* never write imgui.ini into the game's own run directory */
  	/* (keyboard/gamepad navigation: set per frame in render_frame -- on with the full menu only) */
@@ -3268,7 +3539,7 @@ index 276150e..dfcf4c1 100644
  		depends on a DPI scale the headless path never sets, and picks a degenerate (zero-size) one */
  	ui::apply(15.0f, 1.0f);     /* the launcher's look (ui_theme.h), a point smaller: the menu sits over a 960x544 game */
  	g_has_window = window != nullptr; g_window = window;
-@@ -166,7 +177,8 @@ int overlay_cancel_rebind(void) {   /* Escape: a rebind in progress stops, the m
+@@ -166,7 +178,8 @@ int overlay_cancel_rebind(void) {   /* Escape: a rebind in progress stops, the m
  /* every pause goes through here: display.c freezes the game's clock for exactly the time the menu is up
   * or Game > Pause is on, whichever lasts longer (overlay_game_paused is what display.c and window.c's
   * audio actually poll) */
@@ -3278,7 +3549,7 @@ index 276150e..dfcf4c1 100644
  void overlay_open(void) { if (g_ctx) { intro_end(); g_open = true; apply_pause(); } }   /* (F10 over the touch card: it's skipped) */
  static void intro_end(void) {   /* the touch card, done or skipped: never again */
  	if (!g_intro) return;
-@@ -180,9 +192,15 @@ void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't
+@@ -180,9 +193,15 @@ void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't
  	g_quit_card = false; g_rebind = g_prebind = -1; g_prebind_end = 0;
  	g_open = false; g_paused = false; apply_pause();
  }
@@ -3296,7 +3567,7 @@ index 276150e..dfcf4c1 100644
  int overlay_wants_quit(void) { return g_want_quit.exchange(false); }
  int overlay_quit_confirm(void) {   /* (window.c, on a request to close the window) 1: the card is up now; 0: it already was, or can't be: quit */
  	if (!g_ctx || !g_has_window || g_quit_card) return 0;
-@@ -281,6 +299,13 @@ static const char *const g_shortcuts[][3] = {
+@@ -281,6 +300,13 @@ static const char *const g_shortcuts[][3] = {
  	{"Mark the log (for a bug report: \"that just happened\")", "F5", "\u2014"},
  	{"Recentre the gyro", "\u2014", "R3"},
  };
@@ -3310,7 +3581,7 @@ index 276150e..dfcf4c1 100644
  static void volume_slider(void) {   /* (the bar's Game menu) */
  	prefs_load();
  	float pct = P.vol * 100.0f;
-@@ -470,24 +495,26 @@ static void page_game(void) {
+@@ -470,24 +496,26 @@ static void page_game(void) {
  extern "C" int camera_light(void); extern "C" void camera_light_set(int on);
  static void section_label(const char *s) { ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.4f)); ImGui::PushStyleColor(ImGuiCol_Text, ui::accent); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); }
  static void reference_table(const char *id, int (*count)(void), void (*row)(int, const char **, const char **, const char **)) {
@@ -3342,7 +3613,7 @@ index 276150e..dfcf4c1 100644
  		ui::row("Play with", window_kbm_active() ? "Keyboard and mouse in use. Hold Alt (Option) to free the cursor -- it is then the touch screen."
  		                                          : "Controller in use. Automatic follows the last device you touch.");
  		{	static const char *const ids[3] = {"auto", "pad", "kbm"}, *const names[3] = {"Automatic##in", "Controller##in", "Keyboard & mouse##in"};
-@@ -504,6 +531,7 @@ static void page_controls(void) {
+@@ -504,6 +532,7 @@ static void page_controls(void) {
  		  if (ImGui::SliderFloat("##ms", &sens, 0.1f, 5.0f, "%.2f×", ImGuiSliderFlags_Logarithmic)) { settings_set_float("mouse_sens", sens); settings_save(); } }
  		ui::row("Invert vertical look");
  		{ bool inv = settings_int("mouse_invert", 0) != 0; if (ui::toggle("mi", &inv)) { settings_set_int("mouse_invert", inv ? 1 : 0); settings_save(); } }
@@ -3350,7 +3621,7 @@ index 276150e..dfcf4c1 100644
  		ui::row("L and R buttons", "The shoulder pair that is the game's L and R (aim and fire in a shooter). The other pair holds the touch cursor, or is L2 and R2 in a PS TV layout.");
  		{ const char *b, *tr; shoulder_names(&b, &tr); char n0[40], n1[40]; snprintf(n0, sizeof n0, "Triggers (%s)##sb", tr); snprintf(n1, sizeof n1, "Bumpers (%s)##sb", b);
  		  const char *const names[2] = {n0, n1}; char cur[16]; int v = !strcmp(settings_str("shoulder_buttons", "triggers", cur, sizeof cur), "bumpers");
-@@ -524,6 +552,7 @@ static void page_controls(void) {
+@@ -524,6 +553,7 @@ static void page_controls(void) {
  		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2f×")) set_gyro_sens(P.gyro_sens);
  		ui::row("Recentre", "Makes the way the controller points now the centre. R3 does the same.");
  		if (ImGui::Button("Recentre the gyro")) motion_recenter();
@@ -3358,7 +3629,7 @@ index 276150e..dfcf4c1 100644
  		ui::row("Rear camera", "What the Vita's camera sees -- Uncharted's parchment puzzles want a light. F7 switches the lamp.");
  		{	static const char *const ids[3] = {"light", "webcam", "dark"}, *const names[3] = {"A lamp##cam", "This computer's camera##cam", "Darkness##cam"};
  			char cur[16]; settings_str("camera", "light", cur, sizeof cur);
-@@ -531,14 +560,16 @@ static void page_controls(void) {
+@@ -531,14 +561,16 @@ static void page_controls(void) {
  			if (ui::segmented(names, 3, &v)) { settings_set_str("camera", ids[v]); settings_save(); }
  			if (v == 0) { bool lit = camera_light() != 0; ImGui::SameLine(); ImGui::TextDisabled("lamp"); ImGui::SameLine(); if (ui::toggle("lamp", &lit)) camera_light_set(lit ? 1 : 0); }
  		}
@@ -3377,7 +3648,7 @@ index 276150e..dfcf4c1 100644
  		ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
  		const int nk = window_kb_count(), na = window_pad_count();
  		for (int i = 0; i < nk + (na - (nk - 4)); i++) {   // (the keys' rows; the pad's, from Cross on, share them; then the pad-only ones)
-@@ -548,7 +579,7 @@ static void page_controls(void) {
+@@ -548,7 +580,7 @@ static void page_controls(void) {
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (kb) { const char *k = window_kb_key_name(i); if (g_rebind == i) ImGui::TextColored(ui::accent, "Press a key…"); else ui::chip(k && *k ? k : "none", ui::text); }
  			ImGui::TableNextColumn();
@@ -3386,7 +3657,7 @@ index 276150e..dfcf4c1 100644
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (a >= 0) { const int in = window_pad_input(a); if (g_prebind == a) ImGui::TextColored(ui::accent, "Press a button…"); else ui::chip(pad_input_label(in), in < 0 ? ui::muted : ui::text); }
  			ImGui::TableNextColumn();
-@@ -561,10 +592,12 @@ static void page_controls(void) {
+@@ -561,10 +593,12 @@ static void page_controls(void) {
  		}
  		ImGui::EndTable();
  	}
@@ -3402,7 +3673,7 @@ index 276150e..dfcf4c1 100644
  	if (ui::rows_begin("bindscope")) {
  		ui::row("Different buttons for this game", "Off: every game uses the same keys and controller buttons. On: this game keeps its own, starting from the ones now.");
  		{ bool own = window_binds_own() != 0; if (ui::toggle("bo", &own)) window_binds_set_own(own ? 1 : 0); }
-@@ -583,20 +616,20 @@ static void page_help(void) {
+@@ -583,20 +617,20 @@ static void page_help(void) {
  		ImVec2 p = ImGui::GetCursorScreenPos(); const float h = ImGui::GetFontSize() * 1.5f;
  		ImGui::Dummy(ImVec2(ui::wordmark(ImGui::GetWindowDrawList(), p, h), h));
  	}
@@ -3427,7 +3698,7 @@ index 276150e..dfcf4c1 100644
  static int g_select_tab = -1;   /* the bar asked for this page (open_page): selected on the menu's next frame, then -1 */
  static int g_section = TAB_DISPLAY;
  static void open_page(int tab) { g_select_tab = tab; overlay_open(); }
-@@ -652,7 +685,7 @@ static void build_ui(void) {
+@@ -652,7 +686,7 @@ static void build_ui(void) {
  	ImGui::BeginChild("page", ImVec2(0, -foot), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
  	ImGui::PopStyleColor();
  	ui::heading(g_tab_names[g_section], em * 1.25f);
@@ -3436,7 +3707,7 @@ index 276150e..dfcf4c1 100644
  	if (focus_page) { ImGui::SetKeyboardFocusHere(); focus_page = false; }   /* (the page's first control) */
  	ImGui::Dummy(ImVec2(0, em * 0.2f));
  	static void (*const pages[TAB_N])(void) = {page_display, page_performance, page_game, page_controls, page_help};
-@@ -660,8 +693,9 @@ static void build_ui(void) {
+@@ -660,8 +694,9 @@ static void build_ui(void) {
  	ImGui::EndChild();
  	/* the foot */
  	ImGui::Dummy(ImVec2(0, em * 0.15f));
@@ -3448,7 +3719,7 @@ index 276150e..dfcf4c1 100644
  	else { ImGui::SameLine(); ImGui::TextDisabled("Esc, F10 or the PS button closes this menu"); }
  	const char *quit = quit_label();
  	float qw = ImGui::CalcTextSize(quit).x + ImGui::GetStyle().FramePadding.x * 2;
-@@ -706,8 +740,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
+@@ -706,8 +741,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
  static void menu_game(void) {
  	if (ImGui::MenuItem(g_paused ? "Resume" : "Pause")) overlay_set_paused(!g_paused);
  	ImGui::TextUnformatted("Volume"); ImGui::SameLine(); volume_slider();
@@ -3459,7 +3730,7 @@ index 276150e..dfcf4c1 100644
  	ImGui::Separator();
  	if (ImGui::MenuItem(quit_label())) g_want_quit = true;
  }
-@@ -841,7 +875,7 @@ extern "C" void overlay_toast_titled(const char *title, const char *body, double
+@@ -841,7 +876,7 @@ extern "C" void overlay_toast_titled(const char *title, const char *body, double
  	std::lock_guard<std::mutex> l(g_toast_mx);
  	if (g_toast_qn == 8) { std::memmove(g_toast_q, g_toast_q + 1, sizeof g_toast_q[0] * 7); g_toast_qn--; }   /* (a burst: the oldest unseen goes) */
  	Toast &q = g_toast_q[g_toast_qn++];
@@ -3468,7 +3739,7 @@ index 276150e..dfcf4c1 100644
  	q.start = 0; q.until = seconds;   /* (a duration until taken in) */
  }
  extern "C" void overlay_toast(const char *msg, double seconds) { overlay_toast_titled(nullptr, msg, seconds); }
-@@ -922,8 +956,8 @@ static void build_toasts(float w, float hgt, double t) {
+@@ -922,8 +957,8 @@ static void build_toasts(float w, float hgt, double t) {
  }
  /* Game > Pause (not the menu): the picture stays, with this over it */
  static void build_pause_banner(float w, float hgt) {
@@ -3479,7 +3750,7 @@ index 276150e..dfcf4c1 100644
  	const ImVec2 s1 = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, l1), s2 = font->CalcTextSizeA(fs * 0.5f, FLT_MAX, 0.0f, l2);
  	const float pad = 12, bw = fmaxf(s1.x, s2.x) + 2 * pad, bh = s1.y + s2.y + 3 * pad;
  	const ImVec2 p0(w * 0.5f - bw * 0.5f, hgt * 0.5f - bh * 0.5f), p1(p0.x + bw, p0.y + bh);
-@@ -950,6 +984,12 @@ static void build_marks(void) {
+@@ -950,6 +985,12 @@ static void build_marks(void) {
  	if (g_rear[2] > 0) dl->AddRect(ImVec2(g_rear[0], g_rear[1]), ImVec2(g_rear[0] + g_rear[2], g_rear[1] + g_rear[3]), IM_COL32(255, 170, 60, 140), 0.0f, 2.0f);   /* (rounding 0, thickness 2: ImGui 1.92.8+ argument order -- the old (0, 0, 2.0f) put 2 in `flags`, an ImGui user-error assert) */
  	for (int i = 0; i < g_nmarks; i++) {
  		const OverlayMark &m = g_marks[i];
@@ -3492,7 +3763,7 @@ index 276150e..dfcf4c1 100644
  		ImU32 col = m.rear ? IM_COL32(255, 170, 60, 230) : IM_COL32(80, 200, 255, 230);   /* rear orange, front blue */
  		float r = m.cursor ? 14.f : 10.f;
  		if (m.pressed) dl->AddCircleFilled(ImVec2(m.x, m.y), r, (col & 0x00ffffff) | IM_COL32(0, 0, 0, 120));
-@@ -993,14 +1033,14 @@ static void build_save_dialog(float w, float hgt) {
+@@ -993,14 +1034,14 @@ static void build_save_dialog(float w, float hgt) {
  	ImGui::SetWindowFontScale(s);
  	const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled), txt = ImGui::GetColorU32(ImGuiCol_Text);
  	if (kind == SAVEDLG_LIST) {
@@ -3509,7 +3780,7 @@ index 276150e..dfcf4c1 100644
  		else {
  			const float lh = ImGui::GetTextLineHeight(), rowh = 3 * lh + 12 * s;
  			ImGui::BeginChild("rows", ImVec2(0, (rowh + ImGui::GetStyle().ItemSpacing.y) * (float)(v.nrows < 5 ? v.nrows : 5)));
-@@ -1019,17 +1059,17 @@ static void build_save_dialog(float w, float hgt) {
+@@ -1019,17 +1060,17 @@ static void build_save_dialog(float w, float hgt) {
  					dl->AddText(font, fs, ImVec2(p.x + rw - dw - 6 * s, p.y + 4 * s), dim, r.date);
  					if (r.sub[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 6 * s + lh), txt, r.sub);
  					if (r.detail[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 8 * s + 2 * lh), dim, r.detail);
@@ -3531,7 +3802,7 @@ index 276150e..dfcf4c1 100644
  		ImGui::Spacing();
  		if (g_sd_armed && (keys_pressed(K_SIDE) || keys_pressed(K_UP) || keys_pressed(K_DOWN))) g_sd_sel ^= 1;
  		static const char *const names[2] = {"Yes", "No"};
-@@ -1037,15 +1077,15 @@ static void build_save_dialog(float w, float hgt) {
+@@ -1037,15 +1078,15 @@ static void build_save_dialog(float w, float hgt) {
  			if (b) ImGui::SameLine();
  			const bool sel = g_sd_sel == b;
  			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
@@ -3550,7 +3821,7 @@ index 276150e..dfcf4c1 100644
  		if (v.percent >= 0) ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0));
  	}
  	ImGui::End();
-@@ -1084,7 +1124,7 @@ static void build_msg_dialog(float w, float hgt) {
+@@ -1084,7 +1125,7 @@ static void build_msg_dialog(float w, float hgt) {
  	ImGui::SetNextWindowBgAlpha(0.95f);
  	ImGui::Begin("##msgdlg", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
  	ImGui::SetWindowFontScale(s);
@@ -3559,7 +3830,7 @@ index 276150e..dfcf4c1 100644
  	if (v.percent >= 0) { ImGui::Spacing(); ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0)); }
  	if (kind == 1) {
  		ImGui::Spacing();
-@@ -1101,14 +1141,14 @@ static void build_msg_dialog(float w, float hgt) {
+@@ -1101,14 +1142,14 @@ static void build_msg_dialog(float w, float hgt) {
  			const bool sel = g_md_sel == b;
  			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
  			ImGui::PushID(b);
@@ -3576,7 +3847,36 @@ index 276150e..dfcf4c1 100644
  		                                : (v.enter_circle ? "Circle / Enter: choose" : "Cross / Enter: choose"));
  	}
  	ImGui::End();
-@@ -1169,18 +1209,45 @@ static void build_ime_dialog(float w, float hgt) {
+@@ -1149,6 +1190,28 @@ static void build_ime_dialog(float w, float hgt) {
+ 	const bool pad_ok = g_ime_armed && ImGui::IsKeyPressed(kok, false), cancel = g_ime_armed && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(kback, false));
+ 	const unsigned maxlen = v.maxlen; const int type = v.type; const bool multi = v.multiline, pass = v.password;
+ 	char title[520], label[16]; snprintf(title, sizeof title, "%s", v.title); snprintf(label, sizeof label, "%s", v.enter_label);
++	if (window_thor()) {   /* the Thor: typed on the bottom screen's keyboard (FeltPadView), shown here as it goes; Cross is OK, Circle cancels.
++		                    * No text input of SDL's here: Android's own keyboard took the controller from the game and left no way out. */
++		snprintf(g_ime_buf, sizeof g_ime_buf, "%s", v.text ? v.text : "");
++		if (g_cdlg_demo != 2) imedlg_release();
++		const float s = w >= 1400 ? 2.0f : 1.0f;
++		ImGui::SetNextWindowPos(ImVec2(w * 0.5f, hgt * 0.4f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
++		ImGui::SetNextWindowSize(ImVec2(fminf(w - 32, 560 * s), 0), ImGuiCond_Always);
++		ImGui::SetNextWindowBgAlpha(0.95f);
++		ImGui::Begin("##imedlg", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
++		ImGui::SetWindowFontScale(s);
++		if (title[0]) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(title); ImGui::PopTextWrapPos(); ImGui::Separator(); }
++		std::string shown = pass ? std::string(cdlg_utf16_units(g_ime_buf), '*') : std::string(g_ime_buf);
++		if (fmodf((float)ImGui::GetTime(), 1.0f) < 0.6f) shown += "|";
++		ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(shown.c_str()); ImGui::PopTextWrapPos();
++		ImGui::TextDisabled("%u / %u", (unsigned)cdlg_utf16_units(g_ime_buf), maxlen);
++		ImGui::Spacing(); ImGui::TextUnformatted(thorlang::tr(thorlang::TYPE_BELOW));
++		ImGui::End();
++		const bool k_ok = g_ime_armed && keys_pressed(K_OK), k_back = g_ime_armed && keys_pressed(K_BACK);
++		if (pad_ok || k_ok) imedlg_answer(g_ime_seq, 1, g_ime_buf);
++		else if (cancel || k_back) imedlg_answer(g_ime_seq, 0, "");
++		return;
++	}
+ 	if (g_cdlg_demo != 2) imedlg_release();
+ 	ime_text_input(true);
+ 	const float s = w >= 1400 ? 2.0f : 1.0f;
+@@ -1169,18 +1232,45 @@ static void build_ime_dialog(float w, float hgt) {
  	ImGui::TextDisabled("%u / %u", (unsigned)cdlg_utf16_units(g_ime_buf), maxlen);
  	bool ok = (enter && !multi) || pad_ok, cancelled = cancel;
  	if (ImGui::Button(label, ImVec2(100 * s, 0))) ok = true;
@@ -3624,7 +3924,7 @@ index 276150e..dfcf4c1 100644
  	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
  	if (g_dismiss_req) {   /* Escape: the menus close, the bar leaves, and the pointer sitting in the top zone doesn't bring it straight back */
  		g_dismiss_req = false;
-@@ -1190,9 +1257,9 @@ static void build_closed(void) {
+@@ -1190,9 +1280,9 @@ static void build_closed(void) {
  	if (g_has_window) {
  		if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
  			g_toast_checked = true;
@@ -3636,7 +3936,7 @@ index 276150e..dfcf4c1 100644
  		}
  		const ImVec2 m = io.MousePos;
  		const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
-@@ -1227,7 +1294,7 @@ static void build_closed(void) {
+@@ -1227,7 +1317,7 @@ static void build_closed(void) {
  		if (g_layout_ask && !g_layout_card && !g_intro && !g_open) { g_layout_card = true; g_open = true; apply_pause(); }   /* (the game waits for it: before the prep card) */
  		else if (ps == 1 && !g_intro && !g_open && !g_layout_card) { g_prep_card = true; g_open = true; apply_pause(); }
  		else if (ps == 2 && total > 0) build_prep_corner(w, hgt, done, total);
@@ -3645,7 +3945,7 @@ index 276150e..dfcf4c1 100644
  	}
  	if (g_bar_vis > 0) build_bar(w);
  	if (g_tab_a > 0) build_tab(w, t);
-@@ -1538,9 +1605,10 @@ static void build_prep(void) {
+@@ -1538,9 +1628,10 @@ static void build_prep(void) {
  	else ps = gfx_gpu_shader_prep(&done, &total, &eta);
  	if (ps != 1) {   /* the builds are done (or the card was never meant): back to the game */
  		g_prep_card = false; g_open = false; g_paused = false; apply_pause();
@@ -3657,7 +3957,7 @@ index 276150e..dfcf4c1 100644
  	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
  	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.78f));   /* (the paused game, dimmed behind it) */
  	const float cw = fminf(vp->Size.x - 2 * em, 30 * em);
-@@ -1550,7 +1618,7 @@ static void build_prep(void) {
+@@ -1550,7 +1641,7 @@ static void build_prep(void) {
  	ImGui::Begin("##prepcard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
  	ui::heading("Preparing shaders", em * 1.35f);
  	const char *game = std::getenv("RECOMP_GAME_NAME"); char body[256];
@@ -3666,7 +3966,7 @@ index 276150e..dfcf4c1 100644
  	ImGui::TextWrapped("%s", body);
  	ImGui::Dummy(ImVec2(0, em * 0.3f));
  	char a[16], b[16], over[48]; fmt_count(a, sizeof a, done); fmt_count(b, sizeof b, total); snprintf(over, sizeof over, "%s of %s", a, b);
-@@ -1621,19 +1689,19 @@ static void build_quit(void) {
+@@ -1621,19 +1712,19 @@ static void build_quit(void) {
  	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
  	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.55f));
  	const char *game = std::getenv("RECOMP_GAME_NAME"); char title[160];
@@ -3719,7 +4019,7 @@ index 064594b..defbdef 100644
  	return io.Fonts->AddFontDefaultVector();
  }
 diff --git a/runtime/ui/window.c b/runtime/ui/window.c
-index 24f7e93..70a4e05 100644
+index 24f7e93..b8f79e8 100644
 --- a/runtime/ui/window.c
 +++ b/runtime/ui/window.c
 @@ -28,6 +28,10 @@
@@ -4455,7 +4755,7 @@ index 24f7e93..70a4e05 100644
  		{	/* "Compiling shaders": the game waiting on shader or pipeline builds -- one wait past 300 ms, or over 150 ms of the
  			 * last half second in waits (a level's first load: hundreds of ~50 ms ones) -- or a big batch building in the
  			 * background for over a second: a badge instead of an unexplained freeze or pop-in */
-@@ -1628,19 +2057,32 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1628,19 +2057,33 @@ void window_run(void *(*fn)(void *), void *arg) {
  			overlay_frame(cmd, swap, ww, wh, dt);
  			/* the gamepad-touch markers: the bumper cursor, the touchpad's fingers, a right-button rear
  			 * touch; the rear panel's rows outlined while rear touch is in play */
@@ -4470,10 +4770,11 @@ index 24f7e93..70a4e05 100644
 +			if (!window_thor()) for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i]) { touch_to_point(st_x[i], st_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = 1; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }   /* (a rear touch from the screen: the finger isn't where it lands) */
  			if (mt) { touch_to_point(mtx, mouse_rear_down ? clampi(mty, REAR_Y0, REAR_Y1) : mty, &mk[nm].x, &mk[nm].y); mk[nm].rear = mouse_rear_down; mk[nm].pressed = touch_down || mouse_rear_down; mk[nm].cursor = 1; nm++; }
  			else if (mouse_rear_down) { touch_to_point(mouse_rear_x, mouse_rear_y, &mk[nm].x, &mk[nm].y); mk[nm].rear = 1; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
-+			if (window_thor()) {   /* the Thor: where a touch behind lands on the picture -- from the pad below, or a finger on this screen with L2 held -- as a soft white halo (setting thor_rear_mark) */
++			if (window_thor()) {   /* the Thor: where a touch behind lands on the picture -- from the pad below, or a finger on this screen with L2 held -- as a soft white halo. Off since v1.6 (the testers found it in the way, and the pad lights up under the finger
++				                    * already); settings thor_rear_halo = 1 brings it back */
 +				enum { HN = EXT_FINGERS + ST_FINGERS };
-+				static float ha[HN], hx[HN], hy[HN]; static int hon = 1, hn;
-+				if ((hn++ & 31) == 0) hon = settings_int("thor_rear_mark", 1);
++				static float ha[HN], hx[HN], hy[HN]; static int hon = 0, hn;
++				if ((hn++ & 31) == 0) hon = settings_int("thor_rear_halo", 0);
 +				const float step = dt > 0.05 ? 0.05f : (float)dt;
 +				for (int i = 0; i < HN; i++) {
 +					const int k = i - EXT_FINGERS, down = hon && (i < EXT_FINGERS ? __atomic_load_n(&ext_down[i], __ATOMIC_ACQUIRE) : st_down[k] && st_port[k]);

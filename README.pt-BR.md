@@ -22,7 +22,7 @@
 
 - [Baixar](#baixar)
 - [Como instalar](#como-instalar)
-- [Novidades da 1.5](#novidades-da-15)
+- [Novidades da 1.6](#novidades-da-16)
 - [O que é melhor que num emulador](#o-que-é-melhor-que-num-emulador)
 - [Modelos do AYN Thor](#modelos-do-ayn-thor)
 - [Controles](#controles)
@@ -149,48 +149,41 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 |:--|:--|
 | **"Can't use this folder"** (não dá para usar esta pasta) | Você está na própria Download. Entre mais uma: toque em **LittleBigPlanet Arquivos** (ou **LittleBigPlanet Ready**) |
 | **Diz que falta um arquivo** | Confira se os 4 arquivos estão na pasta e se o jogo é o europeu |
-| **Depois de atualizar, ele pede para converter de novo** | A versão 1.5 precisa do jogo convertido mais uma vez (mesma pasta, mesmos passos). **Seus saves continuam** |
+| **Depois de atualizar, ele pede para converter de novo** | Vindo da 1.5 ou anterior, o jogo precisa ser convertido mais uma vez (mesma pasta, mesmos passos). **Seus saves continuam** |
 | **O .apk não instala por cima de uma versão antiga** | A 1.0 e a 1.1 têm outra assinatura: desinstale a antiga antes (isso apaga os saves dela) |
 
 > [!WARNING]
 > O jogo convertido tem código da sua cópia: não o compartilhe.
 
-## Novidades da 1.5
-
-**1.5.1** corrige a conversão, que parava no final na 1.5, e agora explica o que deu errado quando ela para.
+## Novidades da 1.6
 
 > [!IMPORTANT]
-> Vindo da 1.2 até a 1.4: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
+> Vindo da 1.5.1: só instalar por cima, não precisa converter. Da 1.2 até a 1.5: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
 
-- 🎨 **Tela de baixo nova, em três temas** (engrenagem → Geral → Tema):
-  - **Automático** acompanha onde você está. Cada fase tinge a tela com as suas cores, fase escura deixa a tela escura, o Pod ganha uma estrela, os planetas ganham um planeta, e uma onda de cores atravessa o painel enquanto o jogo carrega.
-  - **Black Piano**: preto de verdade para o OLED do Thor, a tela se funde com a moldura. Discreto, com uma engrenagem cinza pequena.
-  - **Branco**: o mesmo, em branco.
-- ✨ **Você vê onde toca atrás**: os símbolos do painel acendem sob o dedo, e um brilho branco suave mostra o mesmo ponto na tela de cima. Vale também para **L2** + tela de cima. (Imagem → Brilho do toque traseiro.)
-- ⚙️ **Configurações em quatro abas**: **Geral**, **Imagem**, **Truques** e **Ajuda**, que explica o L2, o R2 e o painel.
-- 🔊 **Som sem falhas**: agora vai direto para o alto-falante do Thor, com menos atraso.
-- 🔄 **Inclinar sem girar o Thor**: segure **R2** e empurre um analógico, e o que rola vai para aquele lado. **L2 + R2** chacoalha. A força do sensor vai de 1× a 3×, e ele não pode mais ser desligado (o jogo precisa dele).
-- 🧶 **Correções de imagem**: o Sackboy cortado por listras e os cacos escuros quando as bolhas de prêmio estouram.
-- ⏳ **Um carregamento só no início**, em vez de vários curtos, e **Pular a intro do jogo** (ligado de fábrica).
-- 🔓 **Desbloquear todos os níveis** (Truques). Desligando, os níveis travam de novo; o que você liberou jogando continua seu.
-- 🧪 **60 fps (experimental)** com menos borrões perto de luzes em movimento. Continua desligado de fábrica.
+- 🎛️ **Três botões na tela de baixo** no lugar de uma engrenagem: **Visual do touchpad**, **Truques** e **Configurações** (Geral, Imagem, Ajuda). No Black Piano e no Branco eles são cinza e discretos; no Automático pegam as cores da fase.
+- 🖼️ **Suas próprias imagens**: uma dentro do painel, outra em volta, símbolos do PlayStation ligados ou não, e a cor dos botões. As imagens ganham um tom do tema (mais escuras no Black Piano e no Automático, mais claras no Branco), para o painel continuar legível.
+- 🌙 **Liberar a Lua** (Truques): Minhas Fases e o modo de criação, sem terminar a história. Pergunta antes, porque fica no seu save para sempre.
+- ⌨️ **Dar nome a uma fase não trava mais**: abre um teclado na tela de baixo.
+- 🎤 **Sem a mensagem de "microfone ausente".**
+- 📺 **A TV dos tutoriais volta a passar** (ficava preta).
+- 🧶 **O brilho na tela de cima saiu**: os símbolos do painel continuam acendendo sob o dedo.
 
-<img src="docs/images/bottom-screen.jpg" alt="A tela de baixo: Automático no Pod, Automático carregando, Black Piano com dois dedos no painel e as configurações em Branco" width="70%">
+<img src="docs/images/bottom-screen.jpg" alt="A tela de baixo: Automático no Pod, Black Piano, Branco e a página de Truques" width="70%">
 
-Novo e pouco testado por jogadores: o brilho na tela de cima, os três temas, a inclinação com R2 e a correção das bolhas. Se algo parecer errado, [conte para a gente](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
+Novo e pouco testado por jogadores: a opção da Lua, o teclado e as imagens. Se algo parecer errado, [conte para a gente](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
 ## O que é melhor que num emulador
 
 - 🎮 **Código nativo**: o jogo do Vita traduzido para ARM ([Nativ](https://github.com/TheLostPantheon/nativ)). 30 fps, a taxa do próprio jogo.
 - 🖥️ **O dobro da resolução do Vita** na tela de cima, ocupando ela inteira.
-- 📱 **O painel traseiro é a tela de baixo**, com os quatro símbolos do Vita; eles acendem onde você toca, e a tela de cima mostra o ponto. Ou segure **L2** e toque na tela de cima.
+- 📱 **O painel traseiro é a tela de baixo**, com os quatro símbolos do Vita; eles acendem onde você toca. Ou segure **L2** e toque na tela de cima.
 - 🎨 **Três temas** para a tela de baixo: **Automático** (muda com a fase, o Pod, os planetas e o carregamento), **Black Piano** (preto de verdade) e **Branco**.
 - 🔄 **Sensor de movimento**: as fases que pedem para inclinar o Vita usam o sensor do Thor. Prefere não girar? Segure **R2** e empurre um analógico. **L2 + R2** chacoalha.
 - 🔊 **Som limpo**, direto para o alto-falante do Thor.
 - ⏳ **Sem congelamentos longos**: os efeitos são preparados enquanto o jogo carrega e ficam guardados, então cada lugar faz isso uma vez. Se algo precisar esperar, aparece um cenário de papelão animado em vez de uma imagem parada.
 - ⏩ **Pular a intro e as falas**: direto para o jogo, e filmes e cenas terminam sozinhos.
 - 🌍 **13 idiomas, textos e vozes**, trocados nas configurações, que mudam junto: inglês, francês, alemão, italiano, espanhol, português, holandês, russo, polonês, sueco, dinamarquês, norueguês e finlandês.
-- ⚙️ **Configurações** na tela de baixo, em quatro abas: **Geral** (idioma, volume, tema, vibração, sensor de movimento), **Imagem** (resolução, nitidez, 60 fps, mostrar FPS, brilho do toque traseiro), **Truques** (pular a intro, pular as falas, desbloquear todos os níveis) e **Ajuda**.
+- ⚙️ **Três botões na tela de baixo**: **Visual do touchpad** (símbolos, suas imagens, a cor dos botões), **Truques** (pular a intro, pular as falas, desbloquear todos os níveis, liberar a Lua) e **Configurações**: **Geral** (idioma, volume, tema, vibração, sensor de movimento), **Imagem** (resolução, nitidez, 60 fps, mostrar FPS) e **Ajuda**.
 - 🧪 **60 fps (experimental)**, desligado de fábrica: o jogo continua a 30, e o Thor cria um quadro no meio. Fica mais liso, mas os botões respondem um pouco depois e gasta mais bateria.
 - 🧵 **Direto para o jogo**: sem login e sem online.
 
@@ -215,7 +208,7 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 | Tela de baixo, ou **L2** + tela de cima | O painel traseiro |
 | Inclinar o Thor, ou **R2** + um analógico | O sensor de movimento do Vita |
 | **L2 + R2** juntos, ou chacoalhar o Thor | Chacoalhar o Vita |
-| A engrenagem, na tela de baixo, ou **Select + Start** | Configurações (o jogo pausa) |
+| Os três botões, na tela de baixo, ou **Select + Start** | Visual do touchpad, Truques, Configurações (o jogo pausa) |
 
 ## Créditos e licença
 

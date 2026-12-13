@@ -23,7 +23,12 @@ public final class ThorBridge {
     public static native int place();   /* where the player is: 0 a level, 1 the Pod, 2 the Pod's computer (planets, menus), 3 loading */
     /* the top screen's surface (NativActivity): Adaptive reads its colours */
     public static volatile android.view.SurfaceView top;
-    public static native void trigger(int k, float v);   /* L2 (0), R2 (1): 0-1, as the app reads them (NativActivity) */
+    public static native void trigger(int k, float v);
+    /* the game's text-input dialog, typed on the bottom screen's keyboard: null while none is up, else
+     * "seq\ttype\tmaxlen\tmultiline\tpassword\ttitle\ttext"; the text as it is typed; then OK (with it) or cancel */
+    public static native String ime();
+    public static native void imeText(int seq, String text);
+    public static native void imeAnswer(int seq, boolean ok, String text);   /* L2 (0), R2 (1): 0-1, as the app reads them (NativActivity) */
 
     /* the calls before libmain is loaded (or on a build without it) do nothing rather than crash the app */
     static boolean ready() {

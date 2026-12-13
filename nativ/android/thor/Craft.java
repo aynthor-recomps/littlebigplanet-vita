@@ -21,6 +21,12 @@ final class Craft {
     static int CARDBOARD, CARDBOARD_DARK, CARDBOARD_FLECK, FELT, FELT_LIGHT, FELT_DARK, THREAD, PAPER, PAPER_EDGE, INK,
         BG, TAB_OFF, OFF, LABEL, ACCENT, ACCENT_DARK, RED, RED_DARK, SYM, SYM_SHADOW, GLOW, ON_ACCENT;
     static boolean FLAT, POP;
+    /* the player's choices for the pad (FeltPadView's "Touch pad look"): its shapes shown, the settings button's colour
+     * (0: the theme's), and their own picture inside the pad (null: none) */
+    static boolean SYMBOLS = true;
+    static int COG;
+    static android.graphics.Bitmap PAD_PIC;
+    static final int[] COGS = {0, 0xFFE8553A, 0xFFF29A38, 0xFFF2CC3A, 0xFF6DBE5A, 0xFF33B5A8, 0xFF3C8DE0, 0xFF8A62C9, 0xFFE86AA8, 0xFFFFFFFF, 0xFF26262B};
     static int[] POPC;   /* Pop: its four party colours */
     static int PLACE;   /* Pop: where the player is (ThorBridge.place()): 0 a level, 1 the Pod, 2 the Pod's computer, 3 loading */
     static final int SUN = 0xFFFFE08A;
@@ -47,6 +53,8 @@ final class Craft {
         ACCENT = p[14]; ACCENT_DARK = p[15]; RED = p[16]; RED_DARK = p[17]; SYM = p[18]; SYM_SHADOW = p[19]; GLOW = p[20]; ON_ACCENT = p[21];
         FLAT = flat; POP = false; AMB = null;
     }
+    /* what reads on a colour: near-black on a light one, white on a dark one */
+    static int on(int col) { int r = (col >> 16) & 255, g = (col >> 8) & 255, b = col & 255; return 0.299 * r + 0.587 * g + 0.114 * b > 165 ? 0xFF1B1B1F : 0xFFFFFFFF; }
     private static int hsv(float h, float s, float v) {
         h = ((h % 360) + 360) % 360; s = Math.max(0, Math.min(1, s)); v = Math.max(0, Math.min(1, v));
         return android.graphics.Color.HSVToColor(new float[] {h, s, v});
@@ -151,6 +159,23 @@ final class Craft {
      * and its four shapes in close rows all over it. Flat: the board's own colour inside a hairline. */
     void felt(Canvas c, RectF r, float radius) {
         fill.setStyle(Paint.Style.FILL);
+        if (PAD_PIC != null) {   /* the player's picture, filling the pad (cut to it), the shapes over it if they're on, the theme's rim */
+            if (POP) { fill.setColor(INK); c.drawRoundRect(r.left, r.top + 5 * dp, r.right, r.bottom + 5 * dp, radius, radius, fill); }
+            else if (!FLAT) { fill.setColor(FELT_DARK); c.drawRoundRect(r.left, r.top + 2 * dp, r.right, r.bottom + 2 * dp, radius, radius, fill); }
+            c.save(); clip.reset(); clip.addRoundRect(r, radius, radius, Path.Direction.CW); c.clipPath(clip);
+            cover(c, PAD_PIC, r);
+            shade(c, r, 0, FLAT ? .32f : .28f);
+            if (SYMBOLS) {
+                final int s0 = SYM, s1 = SYM_SHADOW; SYM = 0xCCFFFFFF; SYM_SHADOW = 0x66000000;
+                float pm = PAD_M * dp; symbols(c, new RectF(r.left + pm, r.top + pm, r.right - pm, r.bottom - pm), PAD_STEP * dp, PAD_SIZE * dp, PAD_LINE * 1.2f * dp);
+                SYM = s0; SYM_SHADOW = s1;
+            }
+            c.restore();
+            line.setPathEffect(null); line.setAlpha(255);
+            if (POP) { line.setColor(INK); line.setStrokeWidth(3.4f * dp); } else if (FLAT) { line.setColor(FELT_LIGHT); line.setStrokeWidth(1.2f * dp); } else { line.setColor(FELT_DARK); line.setStrokeWidth(1.4f * dp); }
+            c.drawRoundRect(r, radius, radius, line);
+            return;
+        }
         if (POP) {   /* a patch of cloth: a sticker's shadow and outline, dyed by the game's light, sewn on with white thread */
             fill.setColor(INK); c.drawRoundRect(r.left, r.top + 5 * dp, r.right, r.bottom + 5 * dp, radius, radius, fill);
             fill.setColor(FELT); c.drawRoundRect(r, radius, radius, fill);
@@ -163,7 +188,7 @@ final class Craft {
             }
             emblem(c, r);
             float pm = PAD_M * dp;
-            symbols(c, new RectF(r.left + pm, r.top + pm, r.right - pm, r.bottom - pm), PAD_STEP * dp, PAD_SIZE * dp, PAD_LINE * 1.3f * dp);
+            if (SYMBOLS) symbols(c, new RectF(r.left + pm, r.top + pm, r.right - pm, r.bottom - pm), PAD_STEP * dp, PAD_SIZE * dp, PAD_LINE * 1.3f * dp);
             c.restore();
             line.setPathEffect(null); line.setColor(INK); line.setAlpha(255); line.setStrokeWidth(3.4f * dp); c.drawRoundRect(r, radius, radius, line);
             line.setColor(THREAD); line.setAlpha(210); line.setStrokeWidth(2.4f * dp); line.setStrokeCap(Paint.Cap.ROUND); line.setPathEffect(new DashPathEffect(new float[] {9 * dp, 8 * dp}, 0));
@@ -181,7 +206,7 @@ final class Craft {
             c.drawRect(r, fill); fill.setShader(null);
         }
         float m = PAD_M * dp;
-        symbols(c, new RectF(r.left + m, r.top + m, r.right - m, r.bottom - m), PAD_STEP * dp, PAD_SIZE * dp, PAD_LINE * dp);
+        if (SYMBOLS) symbols(c, new RectF(r.left + m, r.top + m, r.right - m, r.bottom - m), PAD_STEP * dp, PAD_SIZE * dp, PAD_LINE * dp);
         c.restore();
         line.setPathEffect(null);
         if (FLAT) {
@@ -243,6 +268,32 @@ final class Craft {
         }
     }
 
+    /* a picture filling r, cut to it (the middle kept) */
+    void cover(Canvas c, android.graphics.Bitmap b, RectF r) {
+        float s = Math.max(r.width() / b.getWidth(), r.height() / b.getHeight()), w = b.getWidth() * s, h = b.getHeight() * s;
+        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+        c.save(); c.clipRect(r); c.drawBitmap(b, null, new RectF(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2), p); c.restore();
+    }
+
+    /* a key of the bottom screen's keyboard: a card with its letter, the accent for OK */
+    void key(Canvas c, RectF r, boolean pressed, String label, boolean accent, float size) {
+        float d = card(c, r, pressed, accent ? ACCENT : PAPER, !accent);
+        text.setTextAlign(Paint.Align.CENTER); text.setColor(accent ? ON_ACCENT : INK); fit(label, size, r.width() - 10 * dp);
+        c.drawText(label, r.centerX(), middle(r.centerY() + d), text);
+    }
+    /* the text field above it: the text, its caret, and how much of the game's limit it takes */
+    void field(Canvas c, RectF r, String s, boolean caret, String count) {
+        card(c, r, false, PAPER, true);
+        text.setTextAlign(Paint.Align.LEFT); text.setColor(INK); text.setTextSize(22 * dp);
+        float room = r.width() - 40 * dp - 70 * dp; String shown = s;
+        while (shown.length() > 0 && text.measureText(shown) > room) shown = shown.substring(1);   /* (a long text: its end) */
+        float x = r.left + 18 * dp, y = middle(r.centerY());
+        c.drawText(shown, x, y, text);
+        if (caret) { float cx = x + text.measureText(shown) + 2 * dp; line.setPathEffect(null); line.setColor(INK); line.setAlpha(255); line.setStrokeWidth(2 * dp); c.drawLine(cx, r.centerY() - 13 * dp, cx, r.centerY() + 13 * dp, line); }
+        text.setTextAlign(Paint.Align.RIGHT); text.setTextSize(13 * dp); if (FLAT) text.setColor(LABEL); else text.setAlpha(160);
+        c.drawText(count, r.right - 16 * dp, y, text); text.setAlpha(255); text.setTextAlign(Paint.Align.CENTER);
+    }
+
     /* the Vita's back: its four shapes in close rows, each row one along from the last (as the real one's run in
      * diagonals). Craft: pressed in -- a dark edge above, a light one below. Flat: one fine line. */
     void symbols(Canvas c, RectF r, float step, float size, float stroke) {
@@ -270,8 +321,10 @@ final class Craft {
         }
         c.save(); c.translate(x, y); c.scale(R, R);
         fill.setStyle(Paint.Style.FILL); fill.setColor(0xFF000000); fill.setShader(halo); fill.setAlpha(Math.round(a * (dark ? 16 : FLAT ? 30 : POP ? 70 : 44)));
+        if (!SYMBOLS) fill.setAlpha(Math.round(a * (PAD_PIC != null ? 120 : dark ? 60 : 110)));   /* (no shapes to light: the halo says it alone) */
         c.drawCircle(0, 0, 1, fill); fill.setShader(null); fill.setAlpha(255);
         c.restore();
+        if (!SYMBOLS) { c.restore(); return; }
         float m = PAD_M * dp, l = pad.left + m, t = pad.top + m, w = pad.width() - 2 * m, h = pad.height() - 2 * m, step = PAD_STEP * dp;
         int cols = Math.max(1, (int) (w / step)), rows = Math.max(1, (int) (h / step));
         float sx = w / cols, sy = h / rows;
@@ -299,6 +352,31 @@ final class Craft {
     }
 
     /* a cog of eight teeth, ro to their tips, with its hole */
+    private void icon(Canvas c, int icon, float cx, float cy, float ro, int color, int hole) {
+        if (icon == ICON_COG) { cog(c, cx, cy, ro, color, hole); return; }
+        line.setPathEffect(null); line.setColor(color); line.setAlpha(255); line.setStrokeCap(Paint.Cap.ROUND);
+        fill.setStyle(Paint.Style.FILL); fill.setColor(color);
+        if (icon == ICON_PAD) {   /* a little pad with a finger's spot on it */
+            line.setStrokeWidth(ro * .2f); RectF r = new RectF(cx - ro, cy - ro * .74f, cx + ro, cy + ro * .74f);
+            c.drawRoundRect(r, ro * .3f, ro * .3f, line);
+            c.drawCircle(cx + ro * .2f, cy + ro * .05f, ro * .24f, fill);
+            fill.setAlpha(110); c.drawCircle(cx + ro * .2f, cy + ro * .05f, ro * .44f, fill); fill.setAlpha(255);
+        } else {   /* three sliders, each with its knob */
+            line.setStrokeWidth(ro * .17f); final float[] at = {.45f, -.4f, .15f};
+            for (int i = 0; i < 3; i++) {
+                float y = cy + (i - 1) * ro * .66f, kx = cx + at[i] * ro;
+                c.drawLine(cx - ro, y, cx + ro, y, line);
+                c.drawCircle(kx, y, ro * .26f, fill); fill.setColor(hole); c.drawCircle(kx, y, ro * .11f, fill); fill.setColor(color);
+            }
+        }
+        line.setStrokeCap(Paint.Cap.BUTT);
+    }
+    /* a player's picture made quieter, so the pad's light, its shapes and the words over it still read: the theme's own
+     * ground over it (black on Black Piano, white on White, the game's dark tint on Automatic), always the same amount */
+    void shade(Canvas c, RectF r, float radius, float amount) {
+        fill.setStyle(Paint.Style.FILL); fill.setColor((BG & 0x00FFFFFF) | (Math.round(255 * amount) << 24));
+        if (radius > 0) c.drawRoundRect(r, radius, radius, fill); else c.drawRect(r, fill);
+    }
     private void cog(Canvas c, float cx, float cy, float ro, int color, int hole) {
         float ri = ro * .75f; path.reset();
         final double[] at = {-13, -8.5, 8.5, 13};
@@ -320,32 +398,39 @@ final class Craft {
 
     /* the settings button, with a cog on it, or a back arrow while the settings are open. Craft: a red felt button with a
      * stitched rim. Flat: a small quiet disc in a hairline, its cog in the words' grey -- there to be found, not seen. */
-    void button(Canvas c, float cx, float cy, float rad, boolean pressed, boolean open) {
+    void button(Canvas c, float cx, float cy, float rad, boolean pressed, boolean open) { button(c, cx, cy, rad, pressed, open, ICON_COG); }
+    /* the bottom row's buttons: the settings' cog, the touch pad's look, the game's tweaks (each in the button's colour) */
+    static final int ICON_COG = 0, ICON_PAD = 1, ICON_TWEAKS = 2;
+    void button(Canvas c, float cx, float cy, float rad, boolean pressed, boolean open, int icon) {
         fill.setStyle(Paint.Style.FILL);
+        final int red = COG != 0 ? COG : RED, redDark = COG != 0 ? mix(COG, 0xFF000000, .3f) : RED_DARK, onRed = COG != 0 ? on(COG) : INK;
         if (FLAT) {
-            float r = rad * .76f; int face = pressed ? OFF : PAPER, mark = pressed ? INK : LABEL;
+            /* Black Piano and White stay out of the game's way: a quiet disc of the theme's own grey, its mark a little
+             * stronger; a colour the player chose comes muted, half the theme's card */
+            float r = rad * .76f; final int mine = COG != 0 ? mix(COG, PAPER, .55f) : 0;
+            int face = mine != 0 ? (pressed ? mix(mine, INK, .15f) : mine) : pressed ? OFF : TAB_OFF, mark = mine != 0 ? mix(on(mine), mine, .25f) : pressed ? INK : LABEL;
             fill.setColor(face); c.drawCircle(cx, cy, r, fill);
-            line.setPathEffect(null); line.setColor(pressed ? OFF : PAPER_EDGE); line.setAlpha(255); line.setStrokeWidth(1.2f * dp); c.drawCircle(cx, cy, r, line);
-            if (open) arrow(c, cx, cy, r * .36f, r * .12f, mark); else cog(c, cx, cy, r * .50f, mark, face);
+            line.setPathEffect(null); line.setColor(mine != 0 ? mix(mine, INK, .12f) : pressed ? OFF : PAPER_EDGE); line.setAlpha(255); line.setStrokeWidth(1.2f * dp); c.drawCircle(cx, cy, r, line);
+            if (open) arrow(c, cx, cy, r * .36f, r * .12f, mark); else icon(c, icon, cx, cy, r * .50f, mark, face);
             return;
         }
         if (POP) {   /* a sticker of a button: white rim, the party's colour, a cog a little askew */
             if (pressed) cy += 4 * dp; else { fill.setColor(INK); c.drawCircle(cx, cy + 4.5f * dp, rad, fill); }
             fill.setColor(PAPER); c.drawCircle(cx, cy, rad, fill);
             line.setPathEffect(null); line.setColor(INK); line.setAlpha(255); line.setStrokeWidth(3 * dp); c.drawCircle(cx, cy, rad, line);
-            fill.setColor(RED); c.drawCircle(cx, cy, rad * .76f, fill);
+            fill.setColor(red); c.drawCircle(cx, cy, rad * .76f, fill);
             line.setStrokeWidth(2.4f * dp); c.drawCircle(cx, cy, rad * .76f, line);
             c.save(); c.rotate(-14, cx, cy);
-            if (open) arrow(c, cx, cy, rad * .30f, rad * .15f, INK); else cog(c, cx, cy, rad * .50f, INK, RED);
+            if (open) arrow(c, cx, cy, rad * .30f, rad * .15f, onRed); else icon(c, icon, cx, cy, rad * .50f, onRed, red);
             c.restore();
             return;
         }
-        fill.setColor(RED_DARK); c.drawCircle(cx + 2 * dp, cy + (pressed ? 1 : 4) * dp, rad, fill);
+        fill.setColor(redDark); c.drawCircle(cx + 2 * dp, cy + (pressed ? 1 : 4) * dp, rad, fill);
         float y = cy + (pressed ? 3 * dp : 0);
-        fill.setColor(RED); c.drawCircle(cx, y, rad, fill);
+        fill.setColor(red); c.drawCircle(cx, y, rad, fill);
         line.setColor(THREAD); line.setAlpha(170); line.setStrokeWidth(1.8f * dp); line.setPathEffect(new DashPathEffect(new float[] {5 * dp, 4 * dp}, 0));
         c.drawCircle(cx, y, rad * .86f, line); line.setPathEffect(null); line.setAlpha(255);
-        if (open) arrow(c, cx, y, rad * .34f, rad * .17f, THREAD); else cog(c, cx, y, rad * .56f, THREAD, RED);
+        if (open) arrow(c, cx, y, rad * .34f, rad * .17f, COG != 0 ? on(COG) : THREAD); else icon(c, icon, cx, y, rad * .56f, COG != 0 ? on(COG) : THREAD, red);
     }
 
     /* a paper tag, a little crooked, with its words. Flat: a plain button, straight. */

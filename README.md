@@ -22,7 +22,7 @@
 
 - [Download](#download)
 - [How to install](#how-to-install)
-- [New in 1.5](#new-in-15)
+- [New in 1.6](#new-in-16)
 - [What's better than an emulator](#whats-better-than-an-emulator)
 - [AYN Thor models](#ayn-thor-models)
 - [Controls](#controls)
@@ -149,48 +149,41 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 |:--|:--|
 | **"Can't use this folder"** | You are in Download itself. Go one folder in: tap **LittleBigPlanet Files** (or **LittleBigPlanet Ready**) |
 | **It says a file is missing** | Check that the 4 files are in the folder, and that the game is the European one |
-| **After updating, it asks to convert again** | Version 1.5 needs the game converted once more (same folder, same steps). **Your saves stay** |
+| **After updating, it asks to convert again** | Coming from 1.5 or older, the game needs converting once more (same folder, same steps). **Your saves stay** |
 | **The .apk won't install over an old version** | Versions 1.0 and 1.1 have another signature: uninstall the old one first (this deletes its saves) |
 
 > [!WARNING]
 > The converted game holds code from your copy: keep it to yourself.
 
-## New in 1.5
-
-**1.5.1** fixes the conversion, which stopped at the end in 1.5, and now explains what went wrong when it stops.
+## New in 1.6
 
 > [!IMPORTANT]
-> Coming from 1.2 to 1.4: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
+> Coming from 1.5.1: just install over it, nothing to convert. From 1.2 to 1.5: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
 
-- 🎨 **A new bottom screen, in three themes** (cog → General → Theme):
-  - **Automatic** follows where you are. Each level dyes it with its own colours, dark levels make it dark, the Pod gets a star, the planets get a planet, and a wave of colours crosses the pad while the game loads.
-  - **Black Piano**: true black for the Thor's OLED, so the screen runs into the frame. Quiet, with a small grey cog.
-  - **White**: the same, in white.
-- ✨ **You see where you touch behind**: the pad's shapes light up under your finger, and a soft white glow shows the same spot on the top screen. It works with **L2** + top screen too. (Picture → Rear touch glow.)
-- ⚙️ **Settings in four tabs**: **General**, **Picture**, **Tweaks** and **Help**, which explains L2, R2 and the touch pad.
-- 🔊 **Sound without gaps**: it now goes straight to the Thor's speaker, with less delay.
-- 🔄 **Tilt without turning the Thor**: hold **R2** and push a stick, and what rolls goes that way. **L2 + R2** shakes. The sensor's strength goes from 1× to 3×, and it can no longer be turned off (the game needs it).
-- 🧶 **Picture fixes**: Sackboy cut by stripes, and the dark shards when prize bubbles pop.
-- ⏳ **One loading at the start** instead of several short ones, and **Skip the game's intro** (on by default).
-- 🔓 **Unlock every level** (Tweaks). Turn it off and the levels lock again; what you unlocked by playing stays yours.
-- 🧪 **60 fps (experimental)** has fewer smears near moving lights. Still off by default.
+- 🎛️ **Three buttons on the bottom screen** instead of one cog: **Touch pad look**, **Tweaks** and **Settings** (General, Picture, Help). On Black Piano and White they are quiet grey; on Automatic they take the level's colours.
+- 🖼️ **Your own pictures**: one inside the pad, one around it, PlayStation shapes on or off, and the buttons' colour. Pictures are toned to the theme (darker on Black Piano and Automatic, lighter on White), so the pad still reads.
+- 🌙 **Unlock the Moon** (Tweaks): My Levels and create mode, without finishing the story. It asks first, because it goes into your save for good.
+- ⌨️ **Naming a level no longer gets stuck**: a keyboard opens on the bottom screen.
+- 🎤 **No more "microphone missing" message.**
+- 📺 **The tutorials' TV plays again** (it was black).
+- 🧶 **The glow on the top screen is gone**: the pad's shapes still light up under your finger.
 
-<img src="docs/images/bottom-screen.jpg" alt="The bottom screen: Automatic in the Pod, Automatic while loading, Black Piano with two fingers on the pad, and the settings in White" width="70%">
+<img src="docs/images/bottom-screen.jpg" alt="The bottom screen: Automatic in the Pod, Black Piano, White, and the Tweaks page" width="70%">
 
-New and little tried by players: the glow on the top screen, the three themes, R2's tilt and the bubbles' fix. If something looks or feels wrong, please [tell us](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
+New and little tried by players: the moon option, the keyboard and the pictures. If something looks or feels wrong, please [tell us](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
 ## What's better than an emulator
 
 - 🎮 **Native code**: the Vita game translated to ARM ([Nativ](https://github.com/TheLostPantheon/nativ)). 30 fps, the game's own rate.
 - 🖥️ **Twice the Vita's resolution** on the top screen, filling all of it.
-- 📱 **The rear touch pad is the bottom screen**, with the Vita's four shapes on it; they light up where you touch, and the top screen shows the spot. Or hold **L2** and touch the top screen.
+- 📱 **The rear touch pad is the bottom screen**, with the Vita's four shapes on it; they light up where you touch. Or hold **L2** and touch the top screen.
 - 🎨 **Three themes** for the bottom screen: **Automatic** (changes with the level, the Pod, the planets and the loading), **Black Piano** (true black) and **White**.
 - 🔄 **Motion sensor**: levels that tilt the Vita use the Thor's own. Rather not turn it? Hold **R2** and push a stick. **L2 + R2** shakes.
 - 🔊 **Clean sound**, straight to the Thor's speaker.
 - ⏳ **No long freezes**: effects are prepared while the game loads, and kept, so each place does it once. If something must wait, an animated cardboard scene shows instead of a frozen picture.
 - ⏩ **Skip the intro and the talking**: straight to the game, and films and cutscenes end by themselves.
 - 🌍 **13 languages, text and voices**, changed in the settings, which follow them too: English, French, German, Italian, Spanish, Portuguese, Dutch, Russian, Polish, Swedish, Danish, Norwegian and Finnish.
-- ⚙️ **Settings** on the bottom screen, in four tabs: **General** (language, volume, theme, buzz, motion sensor), **Picture** (resolution, sharpness, 60 fps, show FPS, rear touch glow), **Tweaks** (skip the intro, skip the talking, unlock every level) and **Help**.
+- ⚙️ **Three buttons on the bottom screen**: **Touch pad look** (shapes, your pictures, the buttons' colour), **Tweaks** (skip the intro, skip the talking, unlock every level, unlock the Moon) and **Settings**: **General** (language, volume, theme, buzz, motion sensor), **Picture** (resolution, sharpness, 60 fps, show FPS) and **Help**.
 - 🧪 **60 fps (experimental)**, off by default: the game still runs at 30, and the Thor makes a frame in between. Smoother, but buttons respond a little later and it uses more battery.
 - 🧵 **Straight to playing**: no sign-in, no online.
 
@@ -215,7 +208,7 @@ Tested on the first levels so far. The first visit to a level can have short pau
 | Bottom screen, or **L2** + top screen | The rear touch pad |
 | Tilt the Thor, or **R2** + a stick | The Vita's motion sensor |
 | **L2 + R2** together, or shake the Thor | Shaking the Vita |
-| The cog, bottom screen, or **Select + Start** | Settings (the game pauses) |
+| The three buttons, bottom screen, or **Select + Start** | Touch pad look, Tweaks, Settings (the game pauses) |
 
 ## Credits and license
 
