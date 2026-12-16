@@ -22,6 +22,7 @@
 
 - [Download](#download)
 - [How to install](#how-to-install)
+- [New in 2.0.1](#new-in-201)
 - [New in 2.0: play on a Windows PC](#new-in-20-play-on-a-windows-pc)
 - [New in 1.9](#new-in-19)
 - [What's better than an emulator](#whats-better-than-an-emulator)
@@ -170,6 +171,13 @@ The game is in **LittleBigPlanet**, next to your files. Converting again later k
 > [!WARNING]
 > The converted game holds code from your copy: keep it to yourself.
 
+## New in 2.0.1
+
+- 🛠️ **The Windows converter works again**: 2.0's stopped at the end of every PC build (*sub-compilation of libzigc failed*). Download it again and run it: it carries on where it stopped.
+- 🎮 **A Controls tab** in the game's menu (F10): every key and controller button side by side, as you have them set.
+- 💡 **Where the menu is**: a badge as the game starts, and another when you plug in a controller. The menu's footer says how to get around it with what you're using, and **Circle / B** goes back to the game.
+- Thor and Mac: nothing changes, nothing to install.
+
 ## New in 2.0: play on a Windows PC
 
 - 🖥️ **LittleBigPlanet on Windows**, native, with any Vulkan graphics card (NVIDIA, AMD or Intel). The converter makes it on your PC: [Way 4](#way-4-play-on-a-windows-pc).
@@ -239,7 +247,7 @@ Tested on the first levels so far. The first visit to a level can have short pau
 | **Right mouse button**, or **Ctrl** + click, or **LT** + a stick + **A** | The rear touch pad |
 | **Shift** + **WASD**, or **RT** + a stick, or a motion controller | The Vita's motion sensor |
 | **Shift + Ctrl**, or **LT + RT** | Shaking the Vita |
-| **F10** or **Esc**, or the PS / Xbox button | The game's menu (the game pauses) |
+| **F10** or **Esc**, or the PS / Xbox button | The game's menu (the game pauses). Its **Controls** tab lists every key and button as you have them set |
 | **F11** or **Alt + Enter** | Full screen |
 
 ## Credits and license

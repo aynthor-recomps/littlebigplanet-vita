@@ -71,7 +71,7 @@ def zig_headers(zig, out):
 
 def zig_windows(zig, out):
     """what zig cc needs to build for Windows: its headers, mingw-w64's C runtime sources and its own (compiler_rt, std)"""
-    for d in ("include", "std", "compiler_rt", "compiler", "libunwind", os.path.join("libc", "mingw"), os.path.join("libc", "include", "any-windows-any")):
+    for d in ("include", "std", "c", "compiler_rt", "compiler", "libunwind", os.path.join("libc", "mingw"), os.path.join("libc", "include", "any-windows-any")):
         if os.path.isdir(os.path.join(zig, "lib", d)): shutil.copytree(os.path.join(zig, "lib", d), os.path.join(out, "lib", d), dirs_exist_ok=True)
     for f in glob.glob(os.path.join(zig, "lib", "*.zig")) + glob.glob(os.path.join(zig, "lib", "*.h")): shutil.copy(f, os.path.join(out, "lib"))
 

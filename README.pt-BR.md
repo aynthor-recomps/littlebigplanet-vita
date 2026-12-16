@@ -22,6 +22,7 @@
 
 - [Baixar](#baixar)
 - [Como instalar](#como-instalar)
+- [Novidades da 2.0.1](#novidades-da-201)
 - [Novidades da 2.0: jogar no PC com Windows](#novidades-da-20-jogar-no-pc-com-windows)
 - [Novidades da 1.9](#novidades-da-19)
 - [O que é melhor que num emulador](#o-que-é-melhor-que-num-emulador)
@@ -170,6 +171,13 @@ O jogo fica na pasta **LittleBigPlanet**, ao lado dos seus arquivos. Converter d
 > [!WARNING]
 > O jogo convertido tem código da sua cópia: não o compartilhe.
 
+## Novidades da 2.0.1
+
+- 🛠️ **O conversor para Windows voltou a funcionar**: o da 2.0 parava no fim de toda montagem para PC (*sub-compilation of libzigc failed*). Baixe de novo e rode: ele continua de onde parou.
+- 🎮 **Uma aba Controles** no menu do jogo (F10): todas as teclas e botões do controle lado a lado, do jeito que você configurou.
+- 💡 **Onde fica o menu**: um aviso quando o jogo começa, e outro quando você liga um controle. O rodapé do menu diz como navegar com o que você está usando, e **Círculo / B** volta para o jogo.
+- Thor e Mac: nada muda, nada para instalar.
+
 ## Novidades da 2.0: jogar no PC com Windows
 
 - 🖥️ **LittleBigPlanet no Windows**, nativo, com qualquer placa de vídeo com Vulkan (NVIDIA, AMD ou Intel). O conversor monta o jogo no seu PC: [Jeito 4](#jeito-4-jogar-no-pc-com-windows).
@@ -239,7 +247,7 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 | **Botão direito do mouse**, ou **Ctrl** + clique, ou **LT** + um analógico + **A** | O painel traseiro |
 | **Shift** + **WASD**, ou **RT** + um analógico, ou um controle com sensor | O sensor de movimento do Vita |
 | **Shift + Ctrl**, ou **LT + RT** | Chacoalhar o Vita |
-| **F10** ou **Esc**, ou o botão PS / Xbox | O menu do jogo (o jogo pausa) |
+| **F10** ou **Esc**, ou o botão PS / Xbox | O menu do jogo (o jogo pausa). A aba **Controles** mostra todas as teclas e botões como você configurou |
 | **F11** ou **Alt + Enter** | Tela cheia |
 
 ## Créditos e licença

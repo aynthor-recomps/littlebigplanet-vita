@@ -45,6 +45,10 @@ export RECOMP_RUN_ENV="RECOMP_PACK_ENTRY=0x81006e8c RECOMP_MODULES=fs/app0/code/
 python3 runtime/build.py <out>/host <out>/LittleBigPlanet.exe
 ```
 
+Built on Windows itself (the toolchain's Windows llvm-mingw in `ATIV_WIN_TOOLCHAIN`), also set `RECOMP_CPU=generic` and
+`RECOMP_PACK_SOURCES` with `;` between the files: a build hosted on Windows compiles for its own processor by default
+(`-march=native`), and the program would not start on older ones.
+
 `PC` for make_kit is a folder with `LittleBigPlanet.exe`, `LittleBigPlanet.lib` and `SDL3.dll`. The game's menu on a computer
 (Windows, and the Mac's own build) is `runtime/ui/lbp_menu.inc`; its words come from `android/thor/Lang.java` plus its
 own (`runtime/ui/lbp_words.py` makes `lbp_words.h`).

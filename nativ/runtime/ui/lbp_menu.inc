@@ -269,6 +269,56 @@ static void lbp_tweaks(void) {
 	if (ImGui::Button(L(lbpw::PC_OPEN))) lbp_open_logs();
 	ui::rows_end();
 }
+/* the Controls tab: every key and controller button, as they are bound now (window.c's kb_binds: the first four are the
+ * left stick, then Cross, Circle, Square, Triangle, L, R, Start, Select and the D-pad; a pad action is that row less four) */
+static void lbp_controls(void) {
+	ui::muted_wrapped(L(lbpw::PC_C_NOTE));
+	if (!ImGui::BeginTable("ctl", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
+	ImGui::TableSetupColumn(L(lbpw::PC_C_ACTION), ImGuiTableColumnFlags_WidthStretch, 0.8f);
+	ImGui::TableSetupColumn(L(lbpw::PC_C_KEYS), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+	ImGui::TableSetupColumn(L(lbpw::PC_C_PAD), ImGuiTableColumnFlags_WidthStretch, 1.1f);
+	ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
+	auto row = [](const char *action, const char *key, const char *pad) {
+		ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextWrapped("%s", action);
+		ImGui::TableNextColumn(); ImGui::TextWrapped("%s", key && *key ? key : "—");
+		ImGui::TableNextColumn(); ImGui::TextWrapped("%s", pad && *pad ? pad : "—");
+	};
+	auto key = [](int i) { const char *k = window_kb_key_name(i); return k && *k ? k : "—"; };
+	auto pad = [](int i) { return pad_input_label(window_pad_input(i - 4)); };
+	char b[160], c[160];
+	snprintf(b, sizeof b, "%s %s %s %s", key(0), key(2), key(1), key(3)); row(L(lbpw::PC_A_MOVE), b, L(lbpw::PC_LSTICK));
+	row(L(lbpw::PC_RSTICK), L(lbpw::PC_MOUSE), L(lbpw::PC_RSTICK));
+	/* (the Vita's names in words: the menu's font has no triangle) */
+	snprintf(b, sizeof b, "Cross · %s", L(lbpw::PC_A_JUMP)); row(b, key(4), pad(4));
+	row("Circle", key(5), pad(5));
+	row("Square", key(6), pad(6));
+	row("Triangle", key(7), pad(7));
+	row("L", key(8), pad(8));
+	snprintf(b, sizeof b, "R · %s", L(lbpw::PC_A_GRAB)); row(b, key(9), pad(9));
+	row("Start", key(10), pad(10));
+	row("Select", key(11), pad(11));
+	snprintf(b, sizeof b, "%s (%s %s %s %s)", L(lbpw::PC_ARROWS), key(12), key(13), key(14), key(15)); row(L(lbpw::PC_DPAD), b, L(lbpw::PC_DPAD));
+	row(L(lbpw::PC_H_TOUCH), L(lbpw::PC_K_TOUCH), L(lbpw::PC_P_TOUCH));
+	row(L(lbpw::H_L2), L(lbpw::PC_K_REAR), L(lbpw::PC_P_REAR));
+	row(L(lbpw::H_TILT), L(lbpw::PC_K_TILT), L(lbpw::PC_P_TILT));
+	row(L(lbpw::H_SHAKE), L(lbpw::PC_K_SHAKE), "L2 + R2 (LT + RT)");
+	row(L(lbpw::SETTINGS), "F10 / Esc", L(lbpw::PC_P_MENU));
+	row(L(lbpw::PC_FULLSCREEN), "F11 / Alt+Enter", nullptr);
+	snprintf(c, sizeof c, "%s", L(lbpw::FPS)); row(c, "F1", nullptr);
+	ImGui::EndTable();
+}
+/* how to get around this menu, for what is plugged in (the footer) */
+static void lbp_nav_hint(char *b, size_t n) {
+	if (SDL_HasGamepad()) {
+		const char *bump, *trig; shoulder_names(&bump, &trig);
+		snprintf(b, n, L(lbpw::PC_NAV_PAD), bump, pad_input_label(0), pad_input_label(1));
+	} else snprintf(b, n, "%s", L(lbpw::PC_NAV_KEYS));
+}
+/* the badges' words (overlay.cpp at the game's start, window.c as a controller is plugged in) */
+extern "C" void lbp_toast_hint(int pad) {
+	if (pad) overlay_toast_titled(L(lbpw::PC_PAD_TITLE), L(lbpw::PC_PAD_HINT), 6.0);
+	else overlay_toast_titled(L(lbpw::PC_HINT_TITLE), L(lbpw::PC_HINT), 7.0);
+}
 static void lbp_help(void) {
 	if (!settings_has("lbp_pc_help_shown")) { ImGui::PushStyleColor(ImGuiCol_Text, ui::accent); ImGui::TextWrapped("%s", L(lbpw::PC_FIRST)); ImGui::PopStyleColor(); }
 	lbp_para(L(lbpw::PC_H_TOUCH), {L(lbpw::PC_H_TOUCH_A), L(lbpw::PC_H_TOUCH_B)});
@@ -279,11 +329,11 @@ static void lbp_help(void) {
 	lbp_para(L(lbpw::SETTINGS), {L(lbpw::PC_H_MENU_A), L(lbpw::H_MENU_B)});
 }
 
-enum { LT_GENERAL, LT_PICTURE, LT_COMMUNITY, LT_ONLINE, LT_TWEAKS, LT_HELP, LT_N };
+enum { LT_GENERAL, LT_PICTURE, LT_CONTROLS, LT_COMMUNITY, LT_ONLINE, LT_TWEAKS, LT_HELP, LT_N };
 static void build_lbp(void) {
 	ImGuiIO &io = ImGui::GetIO(); const float em = ImGui::GetFontSize();
 	prefs_load(); lbp_started(); lbp_take_pick();
-	if (g_lbp_tab_first) { g_lbp_tab_first = 0; g_lbp_tab_req = 5; }
+	if (g_lbp_tab_first) { g_lbp_tab_first = 0; g_lbp_tab_req = LT_HELP; }
 	if (g_lbp_tab_req >= 0) { g_lbp_tab = g_lbp_tab_req; g_lbp_tab_req = -1; }
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, ui::u32(ui::bg, 0.62f));
 	const float W = io.DisplaySize.x - 2 * em < 52 * em ? io.DisplaySize.x - 2 * em : 52 * em;
@@ -302,8 +352,10 @@ static void build_lbp(void) {
 	ImGui::Dummy(ImVec2(0, em * 0.2f));
 	const bool restart = lbp_need_restart();
 	const float foot = ImGui::GetFrameHeightWithSpacing() * (restart ? 2.0f : 1.0f) + em * 0.9f;
-	static const int names[LT_N] = {lbpw::TAB_GENERAL, lbpw::TAB_PICTURE, lbpw::COMMUNITY, lbpw::TAB_ONLINE, lbpw::TAB_MORE, lbpw::TAB_HELP};
+	static const int names[LT_N] = {lbpw::TAB_GENERAL, lbpw::TAB_PICTURE, lbpw::PC_TAB_CONTROLS, lbpw::COMMUNITY, lbpw::TAB_ONLINE, lbpw::TAB_MORE, lbpw::TAB_HELP};
 	static bool focus_page;
+	/* Circle / B with nothing held open (a text field, a list, the moon's question): back to the game, as Esc does */
+	if (!ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) overlay_close();
 	if (!ImGui::IsAnyItemActive()) {   /* L1 / R1, or Ctrl+Tab: the tabs in turn */
 		int step = 0;
 		if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Tab, false))) step = -1;
@@ -331,7 +383,7 @@ static void build_lbp(void) {
 	ui::heading(L(names[g_lbp_tab]), em * 1.25f);
 	if (focus_page) { ImGui::SetKeyboardFocusHere(); focus_page = false; }
 	ImGui::Dummy(ImVec2(0, em * 0.2f));
-	static void (*const pages[LT_N])(void) = {lbp_general, lbp_picture, lbp_community, lbp_online, lbp_tweaks, lbp_help};
+	static void (*const pages[LT_N])(void) = {lbp_general, lbp_picture, lbp_controls, lbp_community, lbp_online, lbp_tweaks, lbp_help};
 	pages[g_lbp_tab]();
 	ImGui::EndChild();
 	ImGui::Dummy(ImVec2(0, em * 0.15f));
@@ -339,7 +391,7 @@ static void build_lbp(void) {
 		if (ui::primary_button(L(lbpw::RESTART))) lbp_relaunch();
 		ImGui::SameLine(); ImGui::TextDisabled("%s", L(lbpw::LOSS));
 	}
-	ImGui::TextDisabled("%s", L(lbpw::PC_H_MENU_A));
+	{ char nav[256]; lbp_nav_hint(nav, sizeof nav); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", nav); }
 	const char *quit = L(lbpw::PC_QUIT); float qw = ImGui::CalcTextSize(quit).x + ImGui::GetStyle().FramePadding.x * 2;
 	ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - qw);
 	ImGui::PushStyleColor(ImGuiCol_Text, ui::error);
