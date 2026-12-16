@@ -29,6 +29,8 @@
 #include <unistd.h>
 #include "net.h"
 #include "sha1.h"
+#include "online/overlay.h"
+const char *settings_str(const char *key, const char *def, char *buf, int bufsize);
 
 void np_online_id(char out[17]);
 const char *host_path_str(const char *guest, char *buf, size_t n);
@@ -342,14 +344,18 @@ static int avatar_server(const char *method, const char *path, const char *heade
 
 static pthread_mutex_t lbp_lock = PTHREAD_MUTEX_INITIALIZER;
 static int serve(const char *method, const char *path, const void *body, size_t blen, HttpLocalReply *r);
-/* ---- playing together on one Wi-Fi: /match. The game keeps the server told of its room (CreateRoom, UpdatePlayersInRoom,
+/* ---- playing together, on one Wi-Fi or over the internet: /match. The game keeps the server told of its room (CreateRoom, UpdatePlayersInRoom,
  * UpdateMyPlayerData) and asks it for one to join (FindBestRoom, "Dive In"). Each copy says every 2 s, by UDP broadcast
  * on port 36583, who its player is and the room it hosts; FindBestRoom answers with a room heard of in the last 8 s (as
  * the community servers do: its players, the host first, then the one asking, and its level) and the game then reaches
  * the host's copy itself (NpSignaling, runtime/net/np.c, to the address heard here). Our own format, nothing of Sony's:
- *   "LBPR 1\n<player>\n<room state>\n<slot type> <slot id>\n<player>,<player>...\n" (no room: an empty players line) */
-enum { LAN_PORT = 36583, LAN_ROOMS = 16 };
-typedef struct { char host[17]; char players[4][17]; int np, state, st, sid; uint32_t ip; time_t seen; } LanRoom;
+ *   "LBPR 1\n<player>\n<room state>\n<slot type> <slot id>\n<player>,<player>...\n<room code>\n" (no room: an empty
+ * players line; the code: the player's own, settings lbp_room, "" for everyone -- Dive In only finds rooms of its code).
+ * With the overlay on (runtime/net/online: every copy linked to the others, on the LAN by multicast, on the internet
+ * through the DHT, sealed), the same message goes to each linked copy over its link instead, and the addresses heard are
+ * the copies' virtual ones: NpSignaling and the game's own packets then travel the overlay too (np.c, net.c). */
+enum { LAN_PORT = 36583, LAN_ROOMS = 32 };
+typedef struct { char host[17]; char players[4][17]; char code[17]; int np, state, st, sid; uint32_t ip; time_t seen; } LanRoom;
 static LanRoom mine, heard[LAN_ROOMS];
 static pthread_mutex_t lan_lock = PTHREAD_MUTEX_INITIALIZER;
 static int lan_sock = -1;
@@ -364,11 +370,22 @@ static int mstrings(const char *v, char out[][17], int max) {   /* ["a","b"] */
 	}
 	return n;
 }
+static int lan_overlay;   /* the overlay carries it (ov_on() when it started) */
+static void room_code(char out[17]) {   /* the player's room code: letters and digits, upper case, at most 16 ("": everyone) */
+	char b[64]; settings_str("lbp_room", "", b, sizeof b); int k = 0;
+	for (const char *p = b; *p && k < 16; p++) if (isalnum((unsigned char)*p)) out[k++] = (char)toupper((unsigned char)*p);
+	out[k] = 0;
+}
 static void lan_say(void) {   /* (lan_lock held) */
-	if (lan_sock < 0) return;
-	char who[17]; me(who); char b[256]; int n = snprintf(b, sizeof b, "LBPR 1\n%s\n%d\n%d %d\n", who, mine.state, mine.st, mine.sid);
-	for (int i = 0; i < mine.np && n < (int)sizeof b - 20; i++) n += snprintf(b + n, sizeof b - n, "%s%s", i ? "," : "", mine.players[i]);
-	n += snprintf(b + n, sizeof b - n, "\n");
+	if (lan_sock < 0 && !lan_overlay) return;
+	char who[17]; me(who); char b[300]; int n = snprintf(b, sizeof b, "LBPR 1\n%s\n%d\n%d %d\n", who, mine.state, mine.st, mine.sid);
+	for (int i = 0; i < mine.np && n < (int)sizeof b - 40; i++) n += snprintf(b + n, sizeof b - n, "%s%s", i ? "," : "", mine.players[i]);
+	char code[17]; room_code(code); n += snprintf(b + n, sizeof b - n, "\n%s\n", code);
+	if (lan_overlay) {   /* to every copy linked now */
+		uint32_t v[64]; const int k = ov_linked_vips(v, 64);
+		for (int i = 0; i < k; i++) ov_send_dgram(v[i], LAN_PORT, LAN_PORT, (const uint8_t *)b, (size_t)n);
+		return;
+	}
 	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(LAN_PORT);
 	a.sin_addr.s_addr = htonl(INADDR_BROADCAST); sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
 	struct ifaddrs *ifs = 0;   /* (and each network's own broadcast address: some Wi-Fi drops 255.255.255.255) */
@@ -385,16 +402,13 @@ static void lan_say(void) {   /* (lan_lock held) */
 		a.sin_addr.s_addr = heard[i].ip; sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
 	}
 }
-static void *lan_main(void *arg) {
-	(void)arg; char b[300]; time_t said = 0;
-	for (;;) {
-		struct timeval tv = {0, 250000}; fd_set fs; FD_ZERO(&fs); FD_SET(lan_sock, &fs);
-		if (select(lan_sock + 1, &fs, 0, 0, &tv) > 0) {
-			struct sockaddr_in from; socklen_t l = sizeof from;
-			const int n = (int)recvfrom(lan_sock, b, sizeof b - 1, 0, (struct sockaddr *)&from, &l);
+/* a room message from the copy at ip (a real address, or a virtual one on the overlay) */
+static void lan_input(const uint8_t *data, size_t len, uint32_t ip) {
+	char b[320]; const int n = len < sizeof b - 1 ? (int)len : (int)sizeof b - 1; memcpy(b, data, (size_t)n);
+	struct sockaddr_in from; memset(&from, 0, sizeof from); from.sin_addr.s_addr = ip;
 			char who[17]; me(who);
 			if (n > 7 && !memcmp(b, "LBPR 1\n", 7)) {
-				b[n] = 0; char *line[5] = {0}; int k = 0; for (char *p = b + 7; k < 5 && p && *p; ) { line[k++] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
+				b[n] = 0; char *line[6] = {0}; int k = 0; for (char *p = b + 7; k < 6 && p; ) { line[k++] = p; p = strchr(p, '\n'); if (p) *p++ = 0; if (p && !*p) break; }
 				if (k >= 4 && *line[0] && strncmp(line[0], who, 16)) {
 					np_sig_known_peer(line[0], from.sin_addr.s_addr);
 					pthread_mutex_lock(&lan_lock);
@@ -403,9 +417,23 @@ static void *lan_main(void *arg) {
 					LanRoom *h = &heard[i]; const int fresh = !h->seen || strncmp(h->host, line[0], 16); memset(h, 0, sizeof *h);
 					snprintf(h->host, sizeof h->host, "%.16s", line[0]); h->state = atoi(line[1]); sscanf(line[2], "%d %d", &h->st, &h->sid); h->ip = from.sin_addr.s_addr; h->seen = time(0);
 					for (char *p = line[3]; p && *p && h->np < 4; ) { char *e = strchr(p, ','); if (e) *e = 0; snprintf(h->players[h->np++], 17, "%.16s", p); p = e ? e + 1 : 0; }
+					if (k >= 5 && line[4]) snprintf(h->code, sizeof h->code, "%.16s", line[4]);
 					pthread_mutex_unlock(&lan_lock);
-					if (fresh) { fprintf(stderr, "    lbp server: %s heard of on this network (%s)%s\n", line[0], inet_ntoa(from.sin_addr), h->np ? ", in a room" : ""); pthread_mutex_lock(&lan_lock); lan_say(); pthread_mutex_unlock(&lan_lock); }   /* (it hears of this one at once) */
+					if (fresh) { fprintf(stderr, "    lbp server: %s heard of %s (%s)%s%s%s\n", line[0], lan_overlay ? "over the overlay" : "on this network", inet_ntoa(from.sin_addr), h->np ? ", in a room" : "", *h->code ? ", room code " : "", h->code); pthread_mutex_lock(&lan_lock); lan_say(); pthread_mutex_unlock(&lan_lock); }   /* (it hears of this one at once) */
 				}
+			}
+}
+static void lan_ov_input(uint32_t src_vip, uint16_t src_port, uint16_t dst_port, const uint8_t *data, size_t n) { (void)src_port; (void)dst_port; lan_input(data, n, src_vip); }
+static void *lan_main(void *arg) {
+	(void)arg; uint8_t b[300]; time_t said = 0;
+	for (;;) {
+		if (lan_overlay) usleep(250000);
+		else {
+			struct timeval tv = {0, 250000}; fd_set fs; FD_ZERO(&fs); FD_SET(lan_sock, &fs);
+			if (select(lan_sock + 1, &fs, 0, 0, &tv) > 0) {
+				struct sockaddr_in from; socklen_t l = sizeof from;
+				const int n = (int)recvfrom(lan_sock, (char *)b, sizeof b, 0, (struct sockaddr *)&from, &l);
+				if (n > 0) lan_input(b, (size_t)n, from.sin_addr.s_addr);
 			}
 		}
 		if (time(0) != said && time(0) % 2 == 0) { said = time(0); pthread_mutex_lock(&lan_lock); lan_say(); pthread_mutex_unlock(&lan_lock); }
@@ -413,7 +441,11 @@ static void *lan_main(void *arg) {
 	return 0;
 }
 static void lan_start(void) {
-	if (lan_sock >= 0 || !net_online()) return;
+	if (lan_sock >= 0 || lan_overlay || !net_online()) return;
+	if (ov_on()) {   /* the overlay: rooms said to the linked copies, heard from them */
+		lan_overlay = 1; ov_listen(LAN_PORT, lan_ov_input);
+		pthread_t t; pthread_create(&t, 0, lan_main, 0); pthread_detach(t); return;
+	}
 	const int s = (int)socket(AF_INET, SOCK_DGRAM, 0); if (s < 0) return;
 	int on = 1; setsockopt(s, SOL_SOCKET, SO_BROADCAST, &on, sizeof on); setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
 	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(LAN_PORT); a.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -437,12 +469,13 @@ static int match(const void *body, size_t blen, HttpLocalReply *r) {
 		if (rs) mine.state = atoi(rs); if (st >= 0) { mine.st = st; mine.sid = sid; }
 		if (!mine.np) { mine.np = 1; snprintf(mine.players[0], 17, "%s", who); }
 	} else if (!strncmp(x, "[FindBestRoom,", 14)) {
-		const time_t now = time(0); int best = -1, score = -1;
+		const time_t now = time(0); int best = -1, score = -1; char code[17]; room_code(code);
 		for (int i = 0; i < LAN_ROOMS; i++) {
 			const LanRoom *h = &heard[i];
 			if (!h->seen || now - h->seen > 8 || !h->np || h->np >= 4 || strncmp(h->players[0], h->host, 16)) continue;   /* (its copy's own room) */
 			int in = 0; for (int k = 0; k < h->np; k++) in |= !strncmp(h->players[k], who, 16);
-			if (in) continue;
+			if (in || strncmp(h->code, code, 16)) continue;   /* (only rooms of the player's own code: "" everyone's) */
+			if (rs && atoi(rs) == 1 && (!sid || h->sid != sid)) continue;   /* (state 1: a level about to be played, "others playing this level?": that level's rooms only. Dive In asks with 3, any room) */
 			const int sc = (h->state == 1 || h->state == 4) * 2 + 1;
 			if (sc > score) { score = sc; best = i; }
 		}

@@ -22,7 +22,7 @@
 
 - [Download](#download)
 - [How to install](#how-to-install)
-- [New in 1.8](#new-in-18)
+- [New in 1.9](#new-in-19)
 - [What's better than an emulator](#whats-better-than-an-emulator)
 - [AYN Thor models](#ayn-thor-models)
 - [Controls](#controls)
@@ -155,16 +155,18 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 > [!WARNING]
 > The converted game holds code from your copy: keep it to yourself.
 
-## New in 1.8
+## New in 1.9
 
 > [!IMPORTANT]
-> Coming from 1.5.1, 1.6 or 1.7: just install over it, nothing to convert. From 1.2 to 1.5: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
+> Coming from 1.5.1 to 1.8: just install over it, nothing to convert. From 1.2 to 1.5: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
 
-- 🌍 **Publish your levels**: from the moon, the earth now opens at once (it stayed on "Loading").
-- 📦 **Share levels by file**: on the bottom screen, the cog, then the **Community** tab. **Export** saves a level as a `.zip` in *Download*; **Import a level** adds a friend's `.zip` to your Community.
-- 📶 **Play together on the same Wi-Fi** (Thor with Thor, or with the PC / Mac version): both in the game, one taps **Dive In!** on the Community planet, the other gets *"wishes to join you"* and taps **Allow join**. No internet. Dive In needs at least one level in your Community (publish or import one).
-- 🌙 **No more crash in the moon's create mode.**
-- 🏃 **Busy levels run smoother**: the game no longer runs on the Thor's slow cores.
+<img src="docs/images/wifi-play.jpg" alt="Two players in the same level: the Thor and the Mac version, on the same Wi-Fi" width="70%">
+
+- 🎮 **Play together**, Thor with Thor or with the PC / Mac version. Both in the game: one taps **Dive In!** on the Community planet, the other gets *"wishes to join you"* and taps **Allow join**. Dive In needs at least one level in your Community (publish or import one).
+  - 📶 **Same Wi-Fi**: works as it is, no internet.
+  - 🌐 **Over the internet** (new): on the bottom screen, the cog, then the **Online** tab. Both turn on **Play over the internet**, type the same **Room code**, and restart the game. No server and no Sony: the two Thors find each other directly. Some routers and mobile networks don't let that through.
+- 🏷️ **Names above the Sackboys** of the others playing with you: small, in each player's colour, smaller when the camera is far. On/off in the **Online** tab, where you can also choose **Your name**.
+- 📦 **Community**: **Publish** your moon levels, **Export** one as a `.zip` in *Download*, **Import** a friend's. With nothing to export yet, the tab shows how to get there (and how to open the moon).
 
 **Still open:** the message "Recent changes to your profile could not be saved" after playing a moon level (the save is written anyway). If something looks or feels wrong, please [tell us](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
@@ -179,9 +181,9 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 - ⏳ **No long freezes**: effects are prepared while the game loads, and kept, so each place does it once. If something must wait, an animated cardboard scene shows instead of a frozen picture.
 - ⏩ **Skip the intro and the talking** if you want (Tweaks, off by default): straight to the game, and films and cutscenes end by themselves.
 - 🌍 **13 languages, text and voices**, changed in the settings, which follow them too: English, French, German, Italian, Spanish, Portuguese, Dutch, Russian, Polish, Swedish, Danish, Norwegian and Finnish.
-- ⚙️ **Three buttons on the bottom screen**: **Touch pad look** (shapes, your pictures, the buttons' colour), **Tweaks** (skip the intro, skip the talking, unlock every level, unlock the Moon) and **Settings**: **General** (language, volume, theme, buzz, motion sensor), **Picture** (resolution, sharpness, 60 fps, show FPS) and **Help**.
+- ⚙️ **Three buttons on the bottom screen**: **Touch pad look** (shapes, your pictures, the buttons' colour), **Tweaks** (skip the intro, skip the talking, unlock every level, unlock the Moon) and **Settings**: **General** (language, volume, theme, buzz, motion sensor), **Picture** (resolution, sharpness, 60 fps, show FPS), **Community**, **Online** and **Help**.
 - 🧪 **60 fps (experimental)**, off by default: the game still runs at 30, and the Thor makes a frame in between. Smoother, but buttons respond a little later and it uses more battery.
-- 🧵 **Straight to playing**: no sign-in, nothing online. The Community is answered by the Thor itself.
+- 🧵 **Straight to playing**: no sign-in, nothing sent to Sony. The Community is answered by the Thor itself.
 
 <img src="docs/images/loading.jpg" alt="The loading picture: a handmade cardboard scene" width="60%">
 

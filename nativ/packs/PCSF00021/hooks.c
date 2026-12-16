@@ -2,7 +2,10 @@
  * (thor_skip): films end as they start and cutscenes are cancelled, through the game's own ways out of them. The addresses
  * are the 1.22 update's (pack.toml's HOOKS and IHOOKS for that version). */
 #include "hooks.h"
-#include <unistd.h>   /* (unlink: the teleport test's command file) */
+#include <math.h>
+#include <unistd.h>
+void settings_set_int(const char *key, int v);
+void settings_save(void);   /* (unlink: the teleport test's command file) */
 int net_online(void);
 
 #ifdef RECOMP_GAMEPACK   /* (the game's code is a library of its own: by address) */
@@ -71,6 +74,10 @@ static void unlock_levels(Cpu *c) {
 	if (!on && !ul_n && !moon && !net && !getenv("RECOMP_LBP_DUMP")) return;
 	Cpu k = *c; fn_811603d2(c); const uint32_t g = c->r[0]; { uint32_t stop = c->stop; *c = k; c->stop = stop; }
 	const uint32_t me = g ? RD32(g) : 0, a = me ? RD32(me + 0x230) : 0, n = me ? RD32(me + 0x234) : 0, game = RD32(0x818ff2ecu);
+	/* whether My Levels (the moon) is open -- ME 0x4 and COMMUNITY 0x8 -- for the bottom screen's Community tab, which says
+	 * what to do first when there's nothing to export (settings thor_moon_open: 1 open, 0 shut; written when it changes) */
+	{ static int said = -1; if (me) { const int open = (RD32(me + 0x344) & 0xc) == 0xc;
+		if (open != said) { said = open; if (settings_int("thor_moon_open", -1) != open) { settings_set_int("thor_moon_open", open); settings_save(); } } } }
 	/* The Community on this Thor (server.c) with the Community planet already open (COMMUNITY 0x8): NETWORK_PLAY 0x40 too,
 	 * which a Vita got the first time it played online -- without it the moon's Publish stays greyed (IsPublishingDisabled,
 	 * fn_81246a36 -> fn_812fe9cc) and a save that only ever played offline never gets it. Added, never taken away. */
@@ -293,8 +300,67 @@ static void lbp_publish_wait(void) {
 	if (RD32(mgr + 0x108) == 20 && RD32(mgr + 0x104) + 1 < 0xe10) WR32(mgr + 0x104, 0xe10 - 1);
 }
 
+/* Player names above the Sackboys (settings thor_names, on unless 0), while others play here: small and straight, as
+ * the runtime's HUD draws labels (overlay_labels_set), the size by how far the Sackboy is from the camera. Each player
+ * as the game knows it: its records (0x818ff2ec +0x1d8, +0x1dc of them, 0x870 bytes, the number at +0xd4), its Sackboy
+ * (fn_810751e4), the point its own name goes at (fn_8142a106, the script's GetPlayerNamePos: a world vec4 in q0), its
+ * name (fn_81075a76, GetPlayerDisplayname) and colour (fn_81075b24, GetMainPlayerColour: rgba in q0); the camera's
+ * view-projection (0x81a7bab8: columns at +0x20 to +0x50) to the 960x544 screen, as the game's WorldToScreenSpace
+ * (fn_8141797a) does. The game's own names (an arc, ~3 s after a quick tap of L) stay as they are. */
+#ifdef RECOMP_GAMEPACK
+GAME_FN(8142a106) GAME_FN(81075a76) GAME_FN(81075b24)
+#else
+void fn_8142a106(Cpu *c); void fn_81075a76(Cpu *c); void fn_81075b24(Cpu *c);
+#endif
+typedef struct { float x, y, size; uint32_t rgba; char text[24]; } OverlayLabel;
+void overlay_labels_set(const OverlayLabel *l, int n);
+void np_online_id(char out[17]);
+static float rdflt(uint32_t a) { float v; memcpy(&v, G(a), 4); return v; }
+static void lbp_names(Cpu *c) {
+	static int shown; static uint64_t said;
+	const uint32_t g = RD32(0x818ff2ecu); const uint32_t np = g ? RD32(g + 0x1dc) : 0, recs = g ? RD32(g + 0x1d8) : 0;
+	const int want = settings_int("thor_names", 1) && recs && ((np > 1 && np <= 4) || (np == 1 && getenv("RECOMP_LBP_NAMES_SOLO")));
+	if (!want) { if (shown) { overlay_labels_set(0, 0); shown = 0; } return; }
+	const uint32_t cam = RD32(0x81a7bab8u); if (!cam) return;
+	float m[16]; for (int i = 0; i < 16; i++) m[i] = rdflt(cam + 0x20 + i * 4);   /* (columns) */
+	static char me[17]; if (!me[0]) np_online_id(me);   /* (our own Sackboy: no name over him) */
+	OverlayLabel out[4]; int n = 0; const uint64_t now = display_frames(); const int log = getenv("RECOMP_LBP_TAGS_LOG") && now - said >= 60;
+	for (uint32_t i = 0; i < np && n < 4; i++) {
+		const uint32_t pn = RD32(recs + i * 0x870 + 0xd4);
+		Cpu k = *c; uint32_t stop = c->stop;
+		c->r[0] = pn; fn_810751e4(c); const uint32_t t = c->r[0];
+		float pos[4] = {0}, col[4] = {1, 1, 1, 1}; uint32_t name = 0;
+		if (t && RD32(t + 0x28)) {
+			*c = k; c->stop = stop; c->r[0] = t; fn_8142a106(c); memcpy(pos, c->vfp.f, 16);
+			*c = k; c->stop = stop; c->r[0] = pn; fn_81075a76(c); name = c->r[0];
+			*c = k; c->stop = stop; c->r[0] = pn; fn_81075b24(c); memcpy(col, c->vfp.f, 16);
+		}
+		*c = k; c->stop = stop;
+		if (!t || !name) continue;
+		const float x = pos[0], y = pos[1], z = pos[2];
+		const float cx = m[0] * x + m[4] * y + m[8] * z + m[12], cy = m[1] * x + m[5] * y + m[9] * z + m[13], cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+		if (log) fprintf(stderr, "    lbp names: player %u at %.0f %.0f %.0f, w %.1f\n", pn, x, y, z, cw);
+		if (!(cw > 1e-3f)) continue;
+		const float sx = (1 + cx / cw) * 0.5f * 960, sy = (1 - cy / cw) * 0.5f * 544;
+		if (sx < -50 || sx > 1010 || sy < 0 || sy > 560) continue;
+		float size = 12.f * 1100.f / cw; if (size < 8) size = 8; if (size > 15) size = 15;   /* (by the distance: ~10 points at the pod's, smaller far off, never big) */
+		OverlayLabel *l = &out[n++]; memset(l, 0, sizeof *l);
+		char nm[24]; int q = 0;   /* (the game's names are UTF-16: kept to ASCII, as the online names are) */
+		for (int ch; q < 20 && (ch = RD16(name + q * 2)); q++) nm[q] = ch < 0x80 ? (char)ch : '?';
+		nm[q] = 0; if (!strcmp(nm, me) && !getenv("RECOMP_LBP_NAMES_SOLO")) { n--; continue; }
+		snprintf(l->text, sizeof l->text, "%s", strncmp(nm, "ntv_", 4) ? nm : nm + 4);
+		l->x = sx; l->y = sy - size * 1.3f; l->size = size;   /* (clear of the head) */
+		uint32_t rgba = 0xe6; for (int ch = 0; ch < 3; ch++) { float v = col[ch]; v = v < 0 ? 0 : v > 1 ? 1 : v; v = v + (1 - v) * 0.35f; rgba |= (uint32_t)(v * 255) << (24 - ch * 8); }
+		l->rgba = rgba;
+	}
+	if (log) said = now;
+	for (int a = 1; a < n; a++) for (int b = 0; b < a; b++)   /* side by side: the later one stacked above, not on top */
+		if (fabsf(out[a].x - out[b].x) < (strlen(out[a].text) + strlen(out[b].text)) * out[a].size * 0.3f && fabsf(out[a].y - out[b].y) < out[a].size * 1.2f)
+			out[a].y = out[b].y - out[a].size * 1.25f;
+	overlay_labels_set(out, n); shown = 1;
+}
 void recomp_hook_lbp_bubble(Cpu *c) {
-	lbp_publish_wait(); lbp_gravity(); attract_sync(); place_sync(); lbp_teleport(c);
+	lbp_publish_wait(); lbp_gravity(); attract_sync(); place_sync(); lbp_teleport(c); lbp_names(c);
 	unlock_levels(c);
 	uint32_t m = c->r[0], n = RD32(m + 0x608), kind = n ? RD32(m + 0xc) : 0;
 	if (n - 1 > 7 || kind < 0x818eccfcu) return;

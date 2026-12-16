@@ -466,10 +466,11 @@ public class NativActivity extends SDLActivity {
         put("RECOMP_GAME_NAME", GAME_NAME);
         put("RECOMP_METRICS", "1");
         put("RECOMP_THOR", "1");   // the AYN Thor layer: L2 rear touch, the felt pad (android/thor)
-        // the Community answered on this Thor (packs' server.c) and other Thors on the same Wi-Fi: never the internet
-        // (no DHT, no relays), no PSN shown; a test's files/env.txt still decides
-        put("RECOMP_ONLINE", "1"); put("RECOMP_ONLINE_NO_DHT", "1"); put("RECOMP_ONLINE_OVERLAY", "0");
-        // the other Thors' rooms come as broadcasts (packs' server.c): Wi-Fi drops those to save power unless asked not to
+        // the Community answered on this Thor (packs' server.c), and play with other copies over the overlay (runtime/net/online:
+        // sealed links; on the same Wi-Fi always, over the internet only once the player turns it on: settings online_dht,
+        // off unless set), never PSN; a test's files/env.txt still decides
+        put("RECOMP_ONLINE", "1"); put("RECOMP_ONLINE_OVERLAY", "1"); put("RECOMP_ONLINE_DHT_DEFAULT", "0");
+        // the other copies are found by multicast on the Wi-Fi: Wi-Fi drops it to save power unless asked not to
         try {
             android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
             if (wm != null && lanLock == null) { lanLock = wm.createMulticastLock("lbp-lan"); lanLock.setReferenceCounted(false); lanLock.acquire(); }

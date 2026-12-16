@@ -592,11 +592,38 @@ final class Craft {
         } else {
             text.setTextAlign(Paint.Align.CENTER); text.setTextSize(15 * dp);
             float w = Math.max(50 * dp, text.measureText(value) + 24 * dp), h = 30 * dp, l = b.right - 16 * dp - w, t = y - h / 2;
-            fill.setColor(FLAT ? OFF : ACCENT); c.drawRoundRect(l, t, l + w, t + h, h / 2, h / 2, fill);
-            if (POP) { line.setPathEffect(null); line.setColor(INK); line.setAlpha(255); line.setStrokeWidth(2.2f * dp); c.drawRoundRect(l, t, l + w, t + h, h / 2, h / 2, line); }
-            text.setColor(FLAT ? INK : ON_ACCENT); c.drawText(value, l + w / 2, middle(y), text);
+            fill.setColor(dim ? mix(PAPER, OFF, .5f) : FLAT ? OFF : ACCENT); c.drawRoundRect(l, t, l + w, t + h, h / 2, h / 2, fill);
+            if (POP && !dim) { line.setPathEffect(null); line.setColor(INK); line.setAlpha(255); line.setStrokeWidth(2.2f * dp); c.drawRoundRect(l, t, l + w, t + h, h / 2, h / 2, line); }
+            text.setColor(dim ? LABEL : FLAT ? INK : ON_ACCENT); if (dim) text.setAlpha(140); c.drawText(value, l + w / 2, middle(y), text); text.setAlpha(255);
         }
         text.setTextAlign(Paint.Align.CENTER);
+    }
+
+    boolean dim;   /* row(): its button drawn as not available yet (a reason in its note) */
+
+    /* steps: a panel with a title and numbered lines, each wrapped to the panel's width (all of it smaller when it won't fit) */
+    void steps(Canvas c, RectF r, String title, String[] lines) {
+        card(c, r, false, PAPER, true);
+        float size = 14 * dp, pad = 16 * dp, w = r.width() - 2 * pad;
+        java.util.ArrayList<String> out = new java.util.ArrayList<>(); java.util.ArrayList<Boolean> first = new java.util.ArrayList<>();
+        for (int tries = 0; tries < 6; tries++) {
+            out.clear(); first.clear(); text.setTextSize(size);
+            for (int i = 0; i < lines.length; i++) {
+                String rest = (i + 1) + ".  " + lines[i]; boolean f = true;
+                while (!rest.isEmpty()) {
+                    int n = text.breakText(rest, true, f ? w : w - 18 * dp, null);
+                    if (n < rest.length()) { int sp = rest.lastIndexOf(' ', n); if (sp > 0) n = sp; }
+                    out.add(rest.substring(0, n).trim()); first.add(f); rest = rest.substring(n).trim(); f = false;
+                }
+            }
+            if (24 * dp + size * 1.9f + out.size() * size * 1.38f <= r.height() - 8 * dp) break;
+            size *= .92f;
+        }
+        text.setTextAlign(Paint.Align.LEFT); text.setColor(INK); text.setTextSize(size * 1.15f);
+        float y = r.top + pad + size * 1.1f; c.drawText(title, r.left + pad, y, text); y += size * 1.75f;
+        text.setTextSize(size); if (FLAT) text.setColor(LABEL); else text.setAlpha(190);
+        for (int i = 0; i < out.size(); i++) { c.drawText(out.get(i), r.left + pad + (first.get(i) ? 0 : 18 * dp), y, text); y += size * 1.38f; }
+        text.setAlpha(255); text.setTextAlign(Paint.Align.CENTER);
     }
 
     /* a help card: a panel like a row, a badge on the left (what to press) and its name and two lines of what it does.

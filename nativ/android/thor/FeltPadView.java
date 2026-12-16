@@ -38,7 +38,7 @@ public class FeltPadView extends View {
     private boolean drawer, welcome, btnPressed;
     private int drawerPress = -1;
     private final RectF[] tags = new RectF[5];   /* the settings, a row each */
-    private final RectF[] tabs = {new RectF(), new RectF(), new RectF(), new RectF()};   /* ... the settings' tabs: General, Picture, Community, Help */
+    private final RectF[] tabs = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};   /* ... the settings' tabs: General, Picture, Community, Online, Help */
     private final RectF tabBar = new RectF();
     private float touchX;
     private final RectF[] helps = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};   /* the Help page's cards */
@@ -73,6 +73,26 @@ public class FeltPadView extends View {
         loadLevels(); invalidate();
     };
     private void loadLevels() { levels = Community.list(getContext()); if (levelsAt >= levels.size()) levelsAt = 0; }
+    /* the Online tab: internet play as the game started with it (a change asks for a restart, as a language does), and what
+     * the game says of its links (online_status.txt, rewritten every 5 s while it plays online: runtime/net/online/status.c) */
+    private int netStarted; private String idStarted = ""; private boolean showHow;
+    private boolean netRead;
+    private void netStart() {   /* what the game started with: read once the game's library is there (not when this view is made) */
+        if (netRead) return;
+        try { netStarted = ThorBridge.getInt("online_dht", 0); idStarted = idNow(); netRead = true; } catch (UnsatisfiedLinkError ignored) {}
+    }
+    private boolean needRestart() { netStart(); return lang != started || ThorBridge.getInt("online_dht", 0) != netStarted || !idNow().equals(idStarted); }
+    private static String idNow() { String v; try { v = ThorBridge.getString("online_id", ""); } catch (UnsatisfiedLinkError e) { v = ""; } return v == null ? "" : v; }
+    private String myName = "";   /* (online_status.txt's name=: the one the game plays under, ntv_ and all) */
+    private int[] onlineStatus() {   /* {linked, dht nodes}, or null when the game hasn't said lately */
+        java.io.File f = new java.io.File(getContext().getFilesDir(), "online_status.txt"); int linked = 0, nodes = 0; long time = 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f))) {
+            for (String l; (l = r.readLine()) != null; ) { int eq = l.indexOf('='); if (eq < 0) continue; String key = l.substring(0, eq), v = l.substring(eq + 1).trim();
+                try { if (key.equals("linked")) linked = Integer.parseInt(v); else if (key.equals("dht_nodes")) nodes = Integer.parseInt(v); else if (key.equals("time")) time = Long.parseLong(v); else if (key.equals("name")) myName = v; } catch (NumberFormatException ignored) {} }
+        } catch (java.io.IOException e) { return null; }
+        return System.currentTimeMillis() / 1000 - time > 20 ? null : new int[] {linked, nodes};
+    }
+    private static String roomCode() { String v; try { v = ThorBridge.getString("lbp_room", ""); } catch (UnsatisfiedLinkError e) { v = ""; } return v == null ? "" : v; }
     private int levelRows() { return levels.size() > 4 ? 3 : 4; }   /* (more than four: three and a row for the next ones) */
     private boolean asking;   /* "Unlock the Moon?" over the tweaks */
     private final RectF askYes = new RectF(), askNo = new RectF();
@@ -326,9 +346,13 @@ public class FeltPadView extends View {
             row(c, 3, tr(Lang.FPS), tr(Lang.FPS_NOTE), null, ThorBridge.fps() ? 1 : 0);
         } else if (community()) {   /* the levels on this Thor: import one, export each */
             row(c, 0, tr(Lang.IMPORT_LEVEL), levelsSaid != null ? levelsSaid : tr(Lang.IMPORT_NOTE), tr(Lang.CHOOSE_PIC), -1);
-            if (levels.isEmpty()) {
-                k.text.setTextAlign(android.graphics.Paint.Align.CENTER); k.text.setColor(Craft.LABEL); k.fit(tr(Lang.NO_LEVELS), 16 * k.dp, tags[1].width() - 24 * k.dp);
-                c.drawText(tr(Lang.NO_LEVELS), tags[1].centerX(), k.middle(tags[2].centerY()), k.text);
+            if (levels.isEmpty()) {   /* nothing to export yet: the button there but greyed, and how a level gets here (the moon first, if it's shut) */
+                k.dim = true; row(c, 1, tr(Lang.EXPORT_LEVEL), tr(Lang.EXPORT_NONE), tr(Lang.EXPORT), -1); k.dim = false;
+                final int moon = ThorBridge.getInt("thor_moon", 0) != 0 ? 1 : ThorBridge.getInt("thor_moon_open", -1);
+                String publish = tr(Lang.PUBLISH_IT), here = String.format(tr(Lang.SHOWS_HERE), tr(Lang.EXPORT));
+                String[] steps = moon == 0 ? new String[] {String.format(tr(Lang.OPEN_MOON), tr(Lang.TAB_MORE) + " \u2192 " + tr(Lang.MOON)), tr(Lang.MAKE_LEVEL), publish, here}
+                                           : new String[] {tr(Lang.MAKE_LEVEL), publish, here};
+                k.steps(c, new RectF(tags[2].left, tags[2].top, tags[4].right, tags[4].bottom), tr(Lang.HOW_LEVEL), steps);
             }
             final int rows = levelRows();
             for (int i = 0; i < rows && levelsAt + i < levels.size(); i++) {
@@ -337,6 +361,19 @@ public class FeltPadView extends View {
                 row(c, 1 + i, l.name.isEmpty() ? "#" + l.id : l.name, (l.author.isEmpty() ? "" : String.format(tr(Lang.LEVEL_BY), l.author) + "  \u00b7  ") + when, tr(Lang.EXPORT), -1);
             }
             if (levels.size() > 4) row(c, 4, tr(Lang.MORE_LEVELS), (levelsAt / 3 + 1) + " / " + ((levels.size() + 2) / 3), "\u203a", -1);
+        } else if (page == 0 && tab == 3) {   /* Online: internet play (its state, or that it takes a restart), a room code, the name, names over the Sackboys, how */
+            netStart(); final int dht = ThorBridge.getInt("online_dht", 0); final String code = roomCode(); final int[] st = onlineStatus();
+            final String now = String.format(tr(Lang.LINKED), st == null ? 0 : st[0]) + "  \u00b7  " + tr(netStarted == 0 ? Lang.NET_OFF : st != null && st[1] > 0 ? Lang.NET_READY : Lang.NET_LOOKING);
+            row(c, 0, tr(Lang.INTERNET), dht != netStarted ? tr(Lang.INTERNET_NOTE) : now, null, dht);
+            if (showHow) k.steps(c, new RectF(tags[1].left, tags[1].top, tags[4].right, tags[4].bottom), tr(Lang.HOW_PLAY), new String[] {tr(Lang.HOW_PLAY_1), tr(Lang.HOW_PLAY_2), tr(Lang.HOW_PLAY_3)});
+            else {
+                row(c, 1, tr(Lang.ROOM), tr(Lang.ROOM_NOTE), code.isEmpty() ? tr(Lang.EVERYONE) : code, -1);
+                final String id = idNow();
+                row(c, 2, tr(Lang.MY_NAME), tr(Lang.MY_NAME_NOTE), !id.equals(idStarted) ? "ntv_" + id : myName.isEmpty() ? "\u2026" : myName, -1);
+                row(c, 3, tr(Lang.NAME_TAGS), tr(Lang.NAME_TAGS_NOTE), null, ThorBridge.getInt("thor_names", 1));
+                row(c, 4, tr(Lang.HOW_ROW), tr(Lang.HOW_ROW_NOTE), "?", -1);
+            }
+            postInvalidateDelayed(2000);   /* (the links, as the game rewrites them) */
         } else if (page == PAGE_TWEAKS) {   /* Tweaks: what changes the game itself (packs/PCSF00021/hooks.c) */
             row(c, 0, tr(Lang.SKIP_INTRO), tr(Lang.SKIP_INTRO_NOTE), null, ThorBridge.getInt("thor_skip_intro", 0));
             row(c, 1, tr(Lang.SKIP), tr(Lang.SKIP_NOTE), null, ThorBridge.getInt("thor_skip", 0));
@@ -350,7 +387,7 @@ public class FeltPadView extends View {
             k.helpCard(c, helps[3], 1, null, null, tr(Lang.H_FELT), tr(Lang.H_FELT_A), tr(Lang.H_FELT_B));
             k.helpCard(c, helps[4], 2, "SELECT", "START", tr(Lang.SETTINGS), tr(Lang.H_MENU_A), tr(Lang.H_MENU_B));
         }
-        if (lang != started) k.tag(c, restart.centerX(), restart.centerY(), restart.width(), restart.height(), drawerPress == RESTART ? 0 : -2, drawerPress == RESTART ? Craft.RED_DARK : Craft.RED, 0xFFFFFFFF, tr(Lang.RESTART), null);
+        if (needRestart()) k.tag(c, restart.centerX(), restart.centerY(), restart.width(), restart.height(), drawerPress == RESTART ? 0 : -2, drawerPress == RESTART ? Craft.RED_DARK : Craft.RED, 0xFFFFFFFF, tr(Lang.RESTART), null);
         k.button(c, btnX, btnY, btnR, btnPressed, true);
         k.text.setColor(Craft.LABEL); k.text.setTextAlign(android.graphics.Paint.Align.RIGHT); k.fit(tr(page != entry ? Lang.BACK : Lang.TO_GAME), 17 * k.dp, btnX - btnR - 28 * k.dp - restart.right);
         c.drawText(tr(page != entry ? Lang.BACK : Lang.TO_GAME), btnX - btnR - (Craft.FLAT ? 6 : 14) * k.dp, k.middle(btnY), k.text); k.text.setTextAlign(android.graphics.Paint.Align.CENTER);
@@ -402,8 +439,8 @@ public class FeltPadView extends View {
         c.drawText(tr(TAB_NAMES[i]), b.centerX(), k.middle(b.centerY()), k.text);
     }
     private static final int RESTART = 100, TAB = 200, ASK_YES = 300, ASK_NO = 301;
-    private static final int[] TAB_NAMES = {Lang.TAB_GENERAL, Lang.TAB_PICTURE, Lang.COMMUNITY, Lang.TAB_HELP};
-    private static final int[] ROWS = {5, 4, 0, 0};   /* (how many rows each tab has) */
+    private static final int[] TAB_NAMES = {Lang.TAB_GENERAL, Lang.TAB_PICTURE, Lang.COMMUNITY, Lang.TAB_ONLINE, Lang.TAB_HELP};
+    private static final int[] ROWS = {5, 4, 0, 5, 0};   /* (how many rows each tab has that are buttons) */
     /* the themes, in the order they are offered */
     private static final int[] THEMES = {Craft.THEME_ADAPTIVE, Craft.THEME_PIANO, Craft.THEME_WHITE};
     private static int themeAt(int t) { for (int i = 0; i < THEMES.length; i++) if (THEMES[i] == t) return i; return 0; }
@@ -447,6 +484,7 @@ public class FeltPadView extends View {
             if (a == MotionEvent.ACTION_UP) { welcome = false; prefs.edit().putBoolean("welcome_seen", true).apply(); invalidate(); }
             return true;
         }
+        if (kbSwallow) { if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) kbSwallow = false; return true; }   /* (the rest of the touch that closed our keyboard: not the drawer's) */
         if (kbSeq >= 0) return keyboardTouch(e, a, idx);
         if (drawer) return drawerTouch(e, a);
         switch (a) {
@@ -494,7 +532,7 @@ public class FeltPadView extends View {
         if (page == PAGE_COLOR && colorTouch(e, a, x, y)) { invalidate(); return true; }
         RectF[] rows = page == PAGE_LANG ? langs : tags;
         int hit = -1; for (int i = 0; i < (page == PAGE_LANG ? rows.length : page == PAGE_LOOK ? 5 : page == PAGE_TWEAKS ? 5 : page == PAGE_COLOR ? 0 : community() ? 1 + Math.min(levelRows(), Math.max(0, levels.size() - levelsAt)) + (levels.size() > 4 ? 1 : 0) : ROWS[tab]); i++) if (rows[i].contains(x, y)) hit = i;   /* (the Help cards aren't buttons) */
-        if (lang != started && restart.contains(x, y)) hit = RESTART;
+        if (needRestart() && restart.contains(x, y)) hit = RESTART;
         if (page == 0) for (int i = 0; i < tabs.length; i++) if (tabs[i].contains(x, y)) hit = TAB + i;
         if (a == MotionEvent.ACTION_DOWN) drawerPress = hit;
         else if (a == MotionEvent.ACTION_UP) {
@@ -530,6 +568,11 @@ public class FeltPadView extends View {
             case 11: { float s = ThorBridge.getFloat("sharpen", 0.35f); ThorBridge.setFloat("sharpen", s <= 0.01f ? 0.35f : s < 0.5f ? 0.7f : 0f); break; }
             case 12: flip("frame_gen", 0); break;
             case 13: ThorBridge.setFps(!ThorBridge.fps()); break;
+            case 30: showHow = false; flip("online_dht", 0); break;   /* (from the game's next start: the restart button shows) */
+            case 31: if (showHow) showHow = false; else roomKeyboard(K_ROOM); break;
+            case 32: if (showHow) showHow = false; else roomKeyboard(K_NAME); break;
+            case 33: if (showHow) showHow = false; else flip("thor_names", 1); break;
+            case 34: showHow = !showHow; break;
         }
     }
     /* the Community page: the first row imports, a level's row exports it, the last (with more than four) turns the page */
@@ -860,9 +903,17 @@ public class FeltPadView extends View {
     private boolean numeric() { return kbType == 2 || kbType == 3; }
     private int nextPage() { return kbType == 1 ? (kbPage == 0 ? 2 : 0) : (kbPage + 1) % 4; }
 
+    /* the room code (Online tab) typed on the same keyboard: ours, not the game's (no sceImeDialog behind it) */
+    private static final int KB_LOCAL = Integer.MAX_VALUE;
+    private boolean kbSwallow;
+    private static final int K_ROOM = 0, K_NAME = 1; private int kbFor;
+    private void roomKeyboard(int what) {
+        kbFor = what; kbSeq = KB_LOCAL; kbType = 1; kbMax = what == K_NAME ? 10 : 16; kbPass = false; kbTitle = tr(what == K_NAME ? Lang.NAME_TYPE : Lang.ROOM_TYPE);
+        kb.setLength(0); kb.append(what == K_NAME ? idNow() : roomCode()); kbPage = 0; kbShift = false; kbBuilt = -1; java.util.Arrays.fill(kbDown, -1); invalidate();
+    }
     private void imePoll() {
         String s; try { s = ThorBridge.ime(); } catch (UnsatisfiedLinkError e) { return; }
-        if (s == null) { if (kbSeq >= 0) { kbSeq = -1; invalidate(); } return; }
+        if (s == null) { if (kbSeq >= 0 && kbSeq != KB_LOCAL) { kbSeq = -1; invalidate(); } return; }
         String[] f = s.split("\t", -1); if (f.length < 7) return;
         int seq; try { seq = Integer.parseInt(f[0]); } catch (NumberFormatException e) { return; }
         if (seq == kbSeq || seq == kbAnswered) return;
@@ -938,7 +989,7 @@ public class FeltPadView extends View {
         int n = kb.length(), cut = n >= 2 && Character.isLowSurrogate(kb.charAt(n - 1)) ? 2 : 1;
         kb.setLength(n - cut); changed();
     }
-    private void changed() { try { ThorBridge.imeText(kbSeq, kb.toString()); } catch (UnsatisfiedLinkError ignored) {} invalidate(); }
+    private void changed() { if (kbSeq != KB_LOCAL) try { ThorBridge.imeText(kbSeq, kb.toString()); } catch (UnsatisfiedLinkError ignored) {} invalidate(); }
     private void press(Key q) {
         switch (q.kind) {
             case K_CHAR: case K_SPACE: {
@@ -953,6 +1004,13 @@ public class FeltPadView extends View {
             case K_PAGE: kbPage = nextPage(); kbShift = false; kbBuilt = -1; break;
             case K_OK: case K_CANCEL: {
                 boolean ok = q.kind == K_OK;
+                if (kbSeq == KB_LOCAL) {   /* the room code: letters and digits, upper case (server.c reads it the same way) */
+                    if (ok && kbFor == K_NAME) {   /* the name: letters, digits, - and _ (np.c keeps the same), from the game's next start */
+                        StringBuilder v = new StringBuilder(); for (char ch : kb.toString().toCharArray()) if ((Character.isLetterOrDigit(ch) || ch == '-' || ch == '_') && ch < 0x80 && v.length() < 10) v.append(ch);
+                        ThorBridge.setString("online_id", v.toString());
+                    } else if (ok) { StringBuilder v = new StringBuilder(); for (char ch : kb.toString().toCharArray()) if (Character.isLetterOrDigit(ch) && ch < 0x80) v.append(Character.toUpperCase(ch)); ThorBridge.setString("lbp_room", v.toString()); }
+                    kbSeq = -1; kbSwallow = true; java.util.Arrays.fill(kbDown, -1); break;
+                }
                 try { ThorBridge.imeAnswer(kbSeq, ok, ok ? kb.toString() : ""); } catch (UnsatisfiedLinkError ignored) {}
                 kbAnswered = kbSeq; kbSeq = -1; java.util.Arrays.fill(kbDown, -1); break;
             }

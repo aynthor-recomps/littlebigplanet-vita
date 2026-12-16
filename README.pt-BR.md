@@ -22,7 +22,7 @@
 
 - [Baixar](#baixar)
 - [Como instalar](#como-instalar)
-- [Novidades da 1.8](#novidades-da-18)
+- [Novidades da 1.9](#novidades-da-19)
 - [O que é melhor que num emulador](#o-que-é-melhor-que-num-emulador)
 - [Modelos do AYN Thor](#modelos-do-ayn-thor)
 - [Controles](#controles)
@@ -155,16 +155,18 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 > [!WARNING]
 > O jogo convertido tem código da sua cópia: não o compartilhe.
 
-## Novidades da 1.8
+## Novidades da 1.9
 
 > [!IMPORTANT]
-> Vindo da 1.5.1, 1.6 ou 1.7: só instalar por cima, não precisa converter. Da 1.2 até a 1.5: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
+> Vindo da 1.5.1 até a 1.8: só instalar por cima, não precisa converter. Da 1.2 até a 1.5: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
 
-- 🌍 **Publique suas fases**: pela Lua, o planeta agora abre na hora (ficava em "Carregando").
-- 📦 **Troque fases por arquivo**: na tela de baixo, a engrenagem e depois a aba **Comunidade**. **Exportar** salva a fase como `.zip` em *Download*; **Importar uma fase** coloca o `.zip` de um amigo na sua Comunidade.
-- 📶 **Jogue junto no mesmo Wi-Fi** (Thor com Thor, ou com a versão de PC / Mac): os dois no jogo, um toca **Mergulhar!** (Dive In) no planeta Comunidade, o outro recebe *"wishes to join you"* e toca **Allow join**. Sem internet. O Mergulhar precisa de ao menos uma fase na sua Comunidade (publique ou importe uma).
-- 🌙 **Acabou o travamento no modo criar da Lua.**
-- 🏃 **Fases cheias mais leves**: o jogo não roda mais nos núcleos lentos do Thor.
+<img src="docs/images/wifi-play.jpg" alt="Dois jogadores na mesma fase: o Thor e a versão de Mac, no mesmo Wi-Fi" width="70%">
+
+- 🎮 **Jogue junto**, Thor com Thor ou com a versão de PC / Mac. Os dois no jogo: um toca **Mergulhar!** (Dive In) no planeta Comunidade, o outro recebe *"wishes to join you"* e toca **Allow join**. O Mergulhar precisa de ao menos uma fase na sua Comunidade (publique ou importe uma).
+  - 📶 **Mesmo Wi-Fi**: funciona direto, sem internet.
+  - 🌐 **Pela internet** (novo): na tela de baixo, a engrenagem e depois a aba **Online**. Os dois ligam **Jogar pela internet**, digitam o mesmo **Código da sala** e reiniciam o jogo. Sem servidor e sem Sony: os dois Thors se acham direto. Alguns roteadores e redes de celular não deixam passar.
+- 🏷️ **Nomes acima dos Sackboys** de quem joga com você: pequenos, na cor de cada jogador, menores quando a câmera está longe. Liga/desliga na aba **Online**, onde você também escolhe **Seu nome**.
+- 📦 **Comunidade**: **Publique** suas fases da Lua, **Exporte** uma como `.zip` em *Download*, **Importe** a de um amigo. Sem nada para exportar ainda, a aba mostra como chegar lá (e como abrir a Lua).
 
 **Ainda em aberto:** a mensagem "Recent changes to your profile could not be saved" depois de jogar uma fase da Lua (o save é gravado mesmo assim). Se algo parecer errado, [conte para a gente](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
@@ -179,9 +181,9 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 - ⏳ **Sem congelamentos longos**: os efeitos são preparados enquanto o jogo carrega e ficam guardados, então cada lugar faz isso uma vez. Se algo precisar esperar, aparece um cenário de papelão animado em vez de uma imagem parada.
 - ⏩ **Pular a intro e as falas** se quiser (Truques, desligado de fábrica): direto para o jogo, e filmes e cenas terminam sozinhos.
 - 🌍 **13 idiomas, textos e vozes**, trocados nas configurações, que mudam junto: inglês, francês, alemão, italiano, espanhol, português, holandês, russo, polonês, sueco, dinamarquês, norueguês e finlandês.
-- ⚙️ **Três botões na tela de baixo**: **Visual do touchpad** (símbolos, suas imagens, a cor dos botões), **Truques** (pular a intro, pular as falas, desbloquear todos os níveis, liberar a Lua) e **Configurações**: **Geral** (idioma, volume, tema, vibração, sensor de movimento), **Imagem** (resolução, nitidez, 60 fps, mostrar FPS) e **Ajuda**.
+- ⚙️ **Três botões na tela de baixo**: **Visual do touchpad** (símbolos, suas imagens, a cor dos botões), **Truques** (pular a intro, pular as falas, desbloquear todos os níveis, liberar a Lua) e **Configurações**: **Geral** (idioma, volume, tema, vibração, sensor de movimento), **Imagem** (resolução, nitidez, 60 fps, mostrar FPS), **Comunidade**, **Online** e **Ajuda**.
 - 🧪 **60 fps (experimental)**, desligado de fábrica: o jogo continua a 30, e o Thor cria um quadro no meio. Fica mais liso, mas os botões respondem um pouco depois e gasta mais bateria.
-- 🧵 **Direto para o jogo**: sem login e nada online. A Comunidade é respondida pelo próprio Thor.
+- 🧵 **Direto para o jogo**: sem login e nada enviado à Sony. A Comunidade é respondida pelo próprio Thor.
 
 <img src="docs/images/loading.jpg" alt="A tela de carregamento: um cenário artesanal de papelão" width="60%">
 
