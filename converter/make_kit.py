@@ -4,8 +4,9 @@ None of the game's is in any of them.
 
   make_kit.py tools   NATIV OUT                the stages (Nativ's, with this port's patch: work/nativ) and what links the code
   make_kit.py mac     TOOLS OUT.zip
-  make_kit.py windows TOOLS WHEELS OUT.zip     WHEELS: python-*-embed-amd64.zip, and the win_amd64 wheels of capstone,
-                                               pycryptodome and ziglang (docs/BUILD.md)
+  make_kit.py windows TOOLS WHEELS PC OUT.zip  WHEELS: python-*-embed-amd64.zip, and the win_amd64 wheels of capstone,
+                                               pycryptodome and ziglang (docs/BUILD.md). PC: the PC's program, no game in it
+                                               (LittleBigPlanet.exe, its .lib, SDL3.dll, dzn/: tools/winhost.sh)
   make_kit.py android TOOLS PYTHON ZIG LIBCAPSTONE.so OUT   the app's EXTRA folder (android/make-apk.py). PYTHON: prefix/ of
                                                python.org's Python for Android; ZIG: zig for aarch64 Linux (the wheel's ziglang)
 ANDROID_NDK_HOME for tools and android."""
@@ -68,9 +69,19 @@ def zig_headers(zig, out):
         if os.path.isdir(p): shutil.copytree(p, os.path.join(out, "lib", "libc", "include", h))
 
 
-def windows(tools_, wheels, out):
+def zig_windows(zig, out):
+    """what zig cc needs to build for Windows: its headers, mingw-w64's C runtime sources and its own (compiler_rt, std)"""
+    for d in ("include", "std", "compiler_rt", "compiler", "libunwind", os.path.join("libc", "mingw"), os.path.join("libc", "include", "any-windows-any")):
+        if os.path.isdir(os.path.join(zig, "lib", d)): shutil.copytree(os.path.join(zig, "lib", d), os.path.join(out, "lib", d), dirs_exist_ok=True)
+    for f in glob.glob(os.path.join(zig, "lib", "*.zig")) + glob.glob(os.path.join(zig, "lib", "*.h")): shutil.copy(f, os.path.join(out, "lib"))
+
+
+def windows(tools_, wheels, pc, out):
+    for f in ("LittleBigPlanet.exe", "LittleBigPlanet.lib", "SDL3.dll"):
+        if not os.path.isfile(os.path.join(pc, f)): sys.exit(f"the PC's program lacks {f}: {pc}")
     with tempfile.TemporaryDirectory() as t:
         d = os.path.join(t, "LittleBigPlanet Converter"); base(tools_, d, "LittleBigPlanet Converter.bat")
+        shutil.copytree(pc, os.path.join(d, "tools", "pc"), ignore=SKIP)
         py = os.path.join(d, "python"); site = os.path.join(py, "Lib", "site-packages"); os.makedirs(site)
         one = lambda p: glob.glob(os.path.join(wheels, p))[0]
         zipfile.ZipFile(one("python-*-embed-amd64.zip")).extractall(py)
@@ -78,7 +89,7 @@ def windows(tools_, wheels, out):
         for w in ("capstone-*.whl", "pycryptodome-*.whl"): zipfile.ZipFile(one(w)).extractall(site)
         for x in ("SelfTest",): shutil.rmtree(os.path.join(site, "Crypto", x), ignore_errors=True)
         z = os.path.join(t, "z"); zipfile.ZipFile(one("ziglang-*.whl")).extractall(z); z = os.path.join(z, "ziglang")
-        zig_headers(z, os.path.join(d, "zig"))
+        zig_headers(z, os.path.join(d, "zig")); zig_windows(z, os.path.join(d, "zig"))
         for f in ("zig.exe", "LICENSE"): shutil.copy(os.path.join(z, f), os.path.join(d, "zig"))
         pack(d, out)
 

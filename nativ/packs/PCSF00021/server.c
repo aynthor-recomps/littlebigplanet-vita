@@ -21,12 +21,21 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>   /* (each network's broadcast address: GetAdaptersAddresses, for getifaddrs) */
+#include <unistd.h>
+typedef int socklen_t;
+#define close(s) closesocket(s)
+#else
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 #include "net.h"
 #include "sha1.h"
 #include "online/overlay.h"
@@ -387,19 +396,33 @@ static void lan_say(void) {   /* (lan_lock held) */
 		return;
 	}
 	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(LAN_PORT);
-	a.sin_addr.s_addr = htonl(INADDR_BROADCAST); sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
+	a.sin_addr.s_addr = htonl(INADDR_BROADCAST); sendto(lan_sock, (const char *)b, (int)n, 0, (struct sockaddr *)&a, sizeof a);
+#ifdef _WIN32
+	{   /* (and each network's own broadcast address: some Wi-Fi drops 255.255.255.255) -- address | ~mask of each one up */
+		ULONG sz = 16384; IP_ADAPTER_ADDRESSES *ad = malloc(sz);
+		if (ad && GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, 0, ad, &sz) == ERROR_BUFFER_OVERFLOW) { free(ad); ad = malloc(sz); }
+		if (ad && GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, 0, ad, &sz) == NO_ERROR)
+			for (IP_ADAPTER_ADDRESSES *f = ad; f; f = f->Next) if (f->OperStatus == IfOperStatusUp && f->IfType != IF_TYPE_SOFTWARE_LOOPBACK)
+				for (IP_ADAPTER_UNICAST_ADDRESS *u = f->FirstUnicastAddress; u; u = u->Next) if (u->Address.lpSockaddr->sa_family == AF_INET && u->OnLinkPrefixLength < 32) {
+					const uint32_t ip = ntohl(((struct sockaddr_in *)u->Address.lpSockaddr)->sin_addr.s_addr), mask = u->OnLinkPrefixLength ? 0xffffffffu << (32 - u->OnLinkPrefixLength) : 0;
+					a.sin_addr.s_addr = htonl(ip | ~mask); sendto(lan_sock, (const char *)b, (int)n, 0, (struct sockaddr *)&a, sizeof a);
+				}
+		free(ad);
+	}
+#else
 	struct ifaddrs *ifs = 0;   /* (and each network's own broadcast address: some Wi-Fi drops 255.255.255.255) */
 	if (!getifaddrs(&ifs)) {
 		for (struct ifaddrs *f = ifs; f; f = f->ifa_next) if (f->ifa_addr && f->ifa_addr->sa_family == AF_INET && (f->ifa_flags & IFF_BROADCAST) && !(f->ifa_flags & IFF_LOOPBACK) && f->ifa_broadaddr) {
-			a.sin_addr = ((struct sockaddr_in *)f->ifa_broadaddr)->sin_addr; sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
+			a.sin_addr = ((struct sockaddr_in *)f->ifa_broadaddr)->sin_addr; sendto(lan_sock, (const char *)b, (int)n, 0, (struct sockaddr *)&a, sizeof a);
 		}
 		freeifaddrs(ifs);
 	}
+#endif
 	/* and straight to each copy heard of lately: Wi-Fi often loses broadcasts one way (a Mac heard nothing from a Thor
 	 * that heard it, 2026-12-15), and one side hearing the other is then enough */
 	const time_t now = time(0);
 	for (int i = 0; i < LAN_ROOMS; i++) if (heard[i].seen && now - heard[i].seen < 30 && heard[i].ip) {
-		a.sin_addr.s_addr = heard[i].ip; sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
+		a.sin_addr.s_addr = heard[i].ip; sendto(lan_sock, (const char *)b, (int)n, 0, (struct sockaddr *)&a, sizeof a);
 	}
 }
 /* a room message from the copy at ip (a real address, or a virtual one on the overlay) */
@@ -447,7 +470,7 @@ static void lan_start(void) {
 		pthread_t t; pthread_create(&t, 0, lan_main, 0); pthread_detach(t); return;
 	}
 	const int s = (int)socket(AF_INET, SOCK_DGRAM, 0); if (s < 0) return;
-	int on = 1; setsockopt(s, SOL_SOCKET, SO_BROADCAST, &on, sizeof on); setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+	int on = 1; setsockopt(s, SOL_SOCKET, SO_BROADCAST, (const char *)&on, sizeof on); setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof on);
 	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(LAN_PORT); a.sin_addr.s_addr = htonl(INADDR_ANY);
 	if (bind(s, (struct sockaddr *)&a, sizeof a)) { fprintf(stderr, "    lbp server: port %d taken: no play on this network\n", LAN_PORT); close(s); return; }
 	lan_sock = s; pthread_t t; pthread_create(&t, 0, lan_main, 0); pthread_detach(t);

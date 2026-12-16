@@ -31,7 +31,23 @@ built with the NDK's CMake toolchain. `make-apk.py` reads where the game starts 
 
 [converter/convert.py](../converter/convert.py) runs Nativ's own stages on the player's files, then compiles the result with
 [zig](https://ziglang.org)'s clang: the same on Windows, on a Mac and on the Thor. `make_kit.py mac TOOLS OUT.zip` and
-`make_kit.py windows TOOLS WHEELS OUT.zip` make the downloads.
+`make_kit.py windows TOOLS WHEELS PC OUT.zip` make the downloads.
+
+## The Windows PC's program
+
+`LittleBigPlanet.exe` holds no game: it loads `fs/app0/code/game.dll`, which the converter makes on the player's PC
+(`--for pc`, zig's clang for `x86_64-windows-gnu`, linked against the program's `LittleBigPlanet.lib`). Built from
+`work/nativ` with Nativ's Windows toolchain (`runtime/platform/win/setup-toolchain.sh`, `ATIV_WIN_TOOLCHAIN`):
+
+```sh
+export TARGET=windows GAMEPACK=1 RECOMP_PACK_SOURCES=$PWD/packs/PCSF00021/hooks.c:$PWD/packs/PCSF00021/server.c:$PWD/packs/PCSF00021/community.c
+export RECOMP_RUN_ENV="RECOMP_PACK_ENTRY=0x81006e8c RECOMP_MODULES=fs/app0/code/mod_libc.img,fs/app0/code/mod_libgxm_es4.img,fs/app0/code/mod_libgpu_es4.img,fs/app0/code/mod_libfios2.img,fs/app0/code/mod_libscemp4.img RECOMP_TITLE=PCSF00021 RECOMP_GAME_NAME=LittleBigPlanet RECOMP_LBP_MENU=1 <the Android RUN_ENV above>"
+python3 runtime/build.py <out>/host <out>/LittleBigPlanet.exe
+```
+
+`PC` for make_kit is a folder with `LittleBigPlanet.exe`, `LittleBigPlanet.lib` and `SDL3.dll`. The game's menu on a computer
+(Windows, and the Mac's own build) is `runtime/ui/lbp_menu.inc`; its words come from `android/thor/Lang.java` plus its
+own (`runtime/ui/lbp_words.py` makes `lbp_words.h`).
 
 ## The kit
 

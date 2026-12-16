@@ -2,9 +2,9 @@
 
 <img src="docs/images/icon-256.png" width="80">
 
-# LittleBigPlanet PS Vita for the AYN Thor
+# LittleBigPlanet PS Vita for the AYN Thor and Windows
 
-**Native on the AYN Thor, with both screens. No emulator.**
+**Native on the AYN Thor, with both screens, and on Windows PCs. No emulator.**
 
 **English** · [Português](README.pt-BR.md)
 
@@ -22,6 +22,7 @@
 
 - [Download](#download)
 - [How to install](#how-to-install)
+- [New in 2.0: play on a Windows PC](#new-in-20-play-on-a-windows-pc)
 - [New in 1.9](#new-in-19)
 - [What's better than an emulator](#whats-better-than-an-emulator)
 - [AYN Thor models](#ayn-thor-models)
@@ -38,6 +39,7 @@
 |:--|:--|:--|
 | 📱 **Only the Thor** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk) | [Way 1](#way-1-all-on-the-thor) |
 | 🪟 **The Thor and a Windows PC** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk) **+** [Windows converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip) | [Way 2](#way-2-windows-pc) |
+| 🖥️ **A Windows PC, to play on it** | [Windows converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip) | [Way 4](#way-4-play-on-a-windows-pc) |
 | 🍎 **The Thor and a Mac** | [LittleBigPlanet.apk](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet.apk) **+** [Mac converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-macOS.zip) | [Way 3](#way-3-mac) |
 
 **No game files are included.**
@@ -75,6 +77,7 @@ It should look like this (the `.pkg` files can have any name):
 | 📱 **Only the Thor** (the simplest) | **[Way 1: all on the Thor](#way-1-all-on-the-thor)** |
 | 🪟 **A Windows PC** | **[Way 2: Windows PC](#way-2-windows-pc)** |
 | 🍎 **A Mac** | **[Way 3: Mac](#way-3-mac)** |
+| 🖥️ **Play on a Windows PC** | **[Way 4: play on a Windows PC](#way-4-play-on-a-windows-pc)** |
 
 ### Way 1: all on the Thor
 
@@ -143,6 +146,17 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 
 </details>
 
+### Way 4: play on a Windows PC
+
+The game runs on the PC itself, natively. Any graphics card with Vulkan: NVIDIA, AMD or Intel. Have 7 GB free and the internet.
+
+1. Do steps 1 to 3 of [Way 2](#way-2-windows-pc).
+2. When it asks **Where will you play?**, press **1** (this PC), or **3** for the PC and the Thor.
+3. Wait until it says **Done** (10 to 30 minutes).
+4. Open **LittleBigPlanet** from the desktop. The first time, the game's menu shows how to play.
+
+The game is in **LittleBigPlanet**, next to your files. Converting again later keeps your saves.
+
 ### Something went wrong?
 
 | What happens | What to do |
@@ -150,10 +164,19 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 | **"Can't use this folder"** | You are in Download itself. Go one folder in: tap **LittleBigPlanet Files** (or **LittleBigPlanet Ready**) |
 | **It says a file is missing** | Check that the 4 files are in the folder, and that the game is the European one |
 | **After updating, it asks to convert again** | Coming from 1.5 or older, the game needs converting once more (same folder, same steps). **Your saves stay** |
+| **Windows says the game isn't there yet** | Run the converter and choose **1** (this PC) |
 | **The .apk won't install over an old version** | Versions 1.0 and 1.1 have another signature: uninstall the old one first (this deletes its saves) |
 
 > [!WARNING]
 > The converted game holds code from your copy: keep it to yourself.
+
+## New in 2.0: play on a Windows PC
+
+- 🖥️ **LittleBigPlanet on Windows**, native, with any Vulkan graphics card (NVIDIA, AMD or Intel). The converter makes it on your PC: [Way 4](#way-4-play-on-a-windows-pc).
+- 🎮 **Play together, PC and Thor**: Dive In works between them, on the same Wi-Fi or over the internet, as between two Thors.
+- 📋 **The bottom screen's settings, in the game's own menu** on the PC: **F10** or **Esc** (or the controller's PS / Xbox button). General, Picture, Community (import and export levels, the same `.zip` as the Thor's), Online, Tweaks and Help, in the game's 13 languages.
+- 🖱️ **Touch, rear touch, tilt and shake** with mouse, keyboard or controller: see [Controls](#controls).
+- Thor: install over 1.9, nothing to convert.
 
 ## New in 1.9
 
@@ -207,6 +230,17 @@ Tested on the first levels so far. The first visit to a level can have short pau
 | Tilt the Thor, or **R2** + a stick | The Vita's motion sensor |
 | **L2 + R2** together, or shake the Thor | Shaking the Vita |
 | The three buttons, bottom screen, or **Select + Start** | Touch pad look, Tweaks, Settings (the game pauses) |
+
+| Windows PC | In the game |
+|:--|:--|
+| **WASD**, **Space** (✕), **R** (grab), **Q** (L), **Enter** (Start), arrows (D-pad) | As on the Vita. Change any key in the menu: General → Advanced settings |
+| A controller | As on the Vita. **LB / RB** = L / R |
+| **Left mouse button** | The Vita's touch screen |
+| **Right mouse button**, or **Ctrl** + click, or **LT** + a stick + **A** | The rear touch pad |
+| **Shift** + **WASD**, or **RT** + a stick, or a motion controller | The Vita's motion sensor |
+| **Shift + Ctrl**, or **LT + RT** | Shaking the Vita |
+| **F10** or **Esc**, or the PS / Xbox button | The game's menu (the game pauses) |
+| **F11** or **Alt + Enter** | Full screen |
 
 ## Credits and license
 

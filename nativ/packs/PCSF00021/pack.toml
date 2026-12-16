@@ -9,7 +9,7 @@ SPLIT = "64"
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libscemp4"
 # RECOMP_DRM_OWNED_ONLY=1: sceAppUtilDrmOpen fails for add-ons that are not installed. Told every add-on was owned, the
 # game went to open 95 LBPDLC packs' .edat files at boot (runtime/core/apputil.c).
-RUN_ENV = "RECOMP_DRM_OWNED_ONLY=1"
+RUN_ENV = "RECOMP_DRM_OWNED_ONLY=1 RECOMP_LBP_MENU=1"
 
 # EP9000-PCSF00021_00-LITTLEBIGPLANETV, the game as installed (1.00): boots, plays its intro film and the opening level (2026-12-10)
 [versions."1.00"]

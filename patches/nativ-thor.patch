@@ -134,10 +134,34 @@ index 8251161..0636797 100644
          # 0x88000000; imports resolve to their exports. A name is the game's own sce_module/<name>.suprx
          # when it ships one, else the firmware's (dump/decrypted/us or sys/external: libgxm_es4, ...)
 diff --git a/recompiler/rt.h b/recompiler/rt.h
-index bed2cc7..24db329 100644
+index bed2cc7..75c3eae 100644
 --- a/recompiler/rt.h
 +++ b/recompiler/rt.h
-@@ -191,8 +191,19 @@ static inline uint32_t F2U(double x) { if (x != x || x <= 0) return 0; if (x >=
+@@ -11,6 +11,12 @@
+ #include <string.h>
+ #include <math.h>
+ #include <setjmp.h>
++#if defined(_WIN32) && defined(RECOMP_PACK) && !defined(_longjmp)
++/* the game's DLL on Windows (built without the runtime's win32_compat.h): mingw-w64's x64 _setjmp takes the frame to unwind
++ * to, NULL none -- the plain jump the runtime's longjmp expects (win32_compat.h) */
++#undef _setjmp
++#define _setjmp(buf) _setjmp((buf), NULL)
++#endif
+ /* the Vita's VFP multiply-accumulates (vmla/vmls/vnmla) round the product before adding; a C
+  * compiler may fuse "d + a * b" into one fused multiply-add (one rounding: different last bits,
+  * found by the in-place checker), so contraction is off for all recompiled code */
+@@ -39,7 +45,9 @@ extern RecompJmp *recomp_setjmp_begin(Cpu *c);
+  * const: the compiler keeps it in a register through a function, where a plain global was loaded again before every
+  * guest memory access (a game's own stores might have changed it, as far as the compiler knew: one load in five of
+  * Uncharted's hot code, 2026-11-17). The runtime, which sets it, sees the plain variable. */
+-#ifdef RECOMP_GENERATED
++#if defined(RECOMP_GENERATED) && defined(RECOMP_PACK) && defined(_WIN32)
++extern __declspec(dllimport) uint8_t *const recomp_mem;   /* (Windows: the game's DLL reads it from the .exe: gamepack.c) */
++#elif defined(RECOMP_GENERATED)
+ extern uint8_t *const recomp_mem;
+ #else
+ extern uint8_t *recomp_mem;
+@@ -191,8 +199,19 @@ static inline uint32_t F2U(double x) { if (x != x || x <= 0) return 0; if (x >=
   * load saw; the store is a compare-and-swap against that value (fails if another thread changed it
   * meanwhile, as the hardware monitor would; an ABA change in between goes unnoticed, which the
   * lock-free code compilers emit for atomics tolerates) */
@@ -157,7 +181,7 @@ index bed2cc7..24db329 100644
  static inline uint32_t LDREX(uint32_t a) {
  	uint32_t v = __atomic_load_n((uint32_t *)G(a), __ATOMIC_SEQ_CST);
  	recomp_excl_addr = a; recomp_excl_val = v; recomp_excl_valid = 1;
-@@ -206,7 +217,9 @@ static inline uint32_t STREX(uint32_t a, uint32_t v) {
+@@ -206,7 +225,9 @@ static inline uint32_t STREX(uint32_t a, uint32_t v) {
  }
  static inline void CLREX(void) { recomp_excl_valid = 0; }
  /* 64-bit exclusive pair (ldrexd/strexd): the same monitor over a doubleword */
@@ -167,7 +191,7 @@ index bed2cc7..24db329 100644
  static inline uint64_t LDREXD(uint32_t a) {
  	uint64_t v = __atomic_load_n((uint64_t *)G(a), __ATOMIC_SEQ_CST);
  	recomp_excl_addr = a; recomp_excl_val64 = v; recomp_excl_valid = 2;
-@@ -309,7 +322,9 @@ static inline float RSQRTS_F32(float a, float b) {
+@@ -309,7 +330,9 @@ static inline float RSQRTS_F32(float a, float b) {
  	return FZF(FZF(3.0f - FZF(a * b)) / 2.0f);
  }
  /* thread-local storage: TPIDRURO (mrc p15, 0, rX, c13, c0, 3), set per guest thread by the host */
@@ -283,7 +307,7 @@ index 38ca1d6..a15360e 100644
  	memcpy(now, due, sizeof(Due) * (size_t)n); ndue = 0;
  	pthread_mutex_unlock(&lock);
 diff --git a/runtime/build.py b/runtime/build.py
-index aa2039a..1634782 100644
+index aa2039a..4d1561f 100644
 --- a/runtime/build.py
 +++ b/runtime/build.py
 @@ -144,6 +144,8 @@ def main(argv):
@@ -291,7 +315,7 @@ index aa2039a..1634782 100644
      mods = argv[2:] or (ENV.get("RECOMP_MODULE_BASES") or "").split()
      WIN = HOSTED_WINDOWS or ENV.get("TARGET") == "windows"
 +    AND = ENV.get("TARGET") == "android"
-+    PACK = AND and ENV.get("GAMEPACK") == "1"   # the app alone, with none of a game's code: it loads that as a library of its own (gamepack.c)
++    PACK = (AND or WIN) and ENV.get("GAMEPACK") == "1"   # the app alone, with none of a game's code: it loads that as a library of its own (gamepack.c)
      PROFILE, VERIFY = ENV.get("PROFILE"), ENV.get("VERIFY")
      # RECOMP_CPU: the processor the code is compiled for. native (the default when a machine builds for itself): its own,
      # every instruction it has. Each player compiles their own copy, so nothing has to run anywhere else; on x86-64 the
@@ -416,7 +440,8 @@ index aa2039a..1634782 100644
 +    CURL = ["-DRECOMP_CURL"] + out_of(["pkg-config", "--cflags", "--libs", "libcurl"]) if not WIN and not LT and not MT and not AND and pkg_exists("libcurl") else []   # (none in the Linux install's toolchain: stubs, as on Windows)
      if MT: CURL = ["-DRECOMP_CURL", "-lcurl"]   # (macOS's own libcurl, its headers in the SDK)
      LIBS = ["-lm", "-lpthread", os.path.join(LT, "zlib", "lib", "libz.a") if LT else "-lz", "-ldl"]
-     if WIN: LIBS = ["-L" + os.path.join(WT, "zlib", "lib"), "-lz", "-lpthread", "-lwinmm", "-lws2_32", "-static", "-Wl,--error-limit=0"]   # (ws2_32: net.c's sockets)   # Windows: libc++, libunwind and winpthreads linked in -- only SDL3.dll ships beside the .exe
+-    if WIN: LIBS = ["-L" + os.path.join(WT, "zlib", "lib"), "-lz", "-lpthread", "-lwinmm", "-lws2_32", "-static", "-Wl,--error-limit=0"]   # (ws2_32: net.c's sockets)   # Windows: libc++, libunwind and winpthreads linked in -- only SDL3.dll ships beside the .exe
++    if WIN: LIBS = ["-L" + os.path.join(WT, "zlib", "lib"), "-lz", "-lpthread", "-lwinmm", "-lws2_32", "-liphlpapi", "-static", "-Wl,--error-limit=0"]   # (ws2_32: net.c's sockets)   # Windows: libc++, libunwind and winpthreads linked in -- only SDL3.dll ships beside the .exe
 +    if AND: LIBS = ["-lm", "-lz", "-ldl", "-llog", "-landroid", "-lvulkan"]   # (bionic has the threads and librt in libc; the NDK's zlib is libz)
      # the game's RUN_ENV as the binary's defaults (vitarecomp build exports it; runtime/core/main.c builtin_env): no quotes or backslashes in it
      ENVDEF = [f'-DRECOMP_BUILTIN_ENV="{ENV["RECOMP_RUN_ENV"]}"'] if ENV.get("RECOMP_RUN_ENV") else []
@@ -432,12 +457,14 @@ index aa2039a..1634782 100644
          "gfx_dispatch gfx_coverage gfx_capture guestwatch metrics settings hooks motion window gpulock ngs stallprof waitstats memscan jpeg camera post "
          "ssao fsr/fsr framegen/framegen net np http sha1 ssl_local online/m2_server online/m2_wire online/m2_rooms online/m2_proxy online/discovery online/basic_msg online/stun online/overlay online/dht online/upnp online/aes128 online/status online/crypto").split()]
      # the game's own host code (vitarecomp: every .c in packs/<title>/), in this game's build alone
-@@ -380,7 +414,8 @@ def main(argv):
+@@ -380,7 +414,10 @@ def main(argv):
      with concurrent.futures.ThreadPoolExecutor(max_workers=max(jobs, 4)) as ex: failed = [f for f in ex.map(compile_host, hwork) if f]
      if failed: die("build: " + ", ".join(os.path.basename(f) for f in failed) + " did not compile")
      if hwork: say(f"  {len(hwork)} of the runtime's {len(hobjs)} files compiled")
 -    link = [CC] + FLAGS + hobjs + objs + sdl_libs + link_x + CXXLIB + LIBS + ["-o", OUT]
 +    SHARED = ["-shared", "-Wl,-soname,libmain.so", "-Wl,-z,max-page-size=16384", "-Wl,-Bsymbolic"] if AND else []   # (-Bsymbolic: FFmpeg's aarch64 assembly reaches its own tables PC-relative)
++    if WIN and PACK:   # the .exe gives the game's DLL (made on the player's PC) the runtime's names: exported, with an import library beside it
++        SHARED = ["-Wl,--export-all-symbols", "-Wl,--out-implib," + OUT.removesuffix(".exe") + ".lib", "-mwindows"]   # (-mwindows: no console window; main.c logs to nativ.log)
 +    link = [CC] + FLAGS + SHARED + hobjs + objs + sdl_libs + link_x + CXXLIB + LIBS + ["-o", OUT]
      sys.stdout.flush()
      r = subprocess.run(link)
@@ -611,7 +638,7 @@ index 3c64695..30936b1 100644
  	cur_tid = t->uid; cur_thread = t;
  	extern uint32_t tls_block(void);
 diff --git a/runtime/core/main.c b/runtime/core/main.c
-index 07b1817..5316533 100644
+index 07b1817..01eb464 100644
 --- a/runtime/core/main.c
 +++ b/runtime/core/main.c
 @@ -28,6 +28,9 @@
@@ -662,9 +689,84 @@ index 07b1817..5316533 100644
  	recomp_runfast();   /* FPCR is per host thread */
  	recomp_tpidruro = tls_block();
  	kernel_sched_init();   /* RECOMP_SCHED=vita: the main thread takes the first run slot */
-@@ -865,6 +876,9 @@ static void builtin_env(void) {
+@@ -863,8 +874,84 @@ static void builtin_env(void) {
+ 	if (n) fprintf(stderr, "    the game's built-in settings applied: %d (its pack's RUN_ENV; RECOMP_NO_RUN_ENV=1 skips them)\n", n);
+ #endif
  }
++#if defined(RECOMP_GAMEPACK) && !defined(__ANDROID__)
++/* A desktop game made of the published program and the player's own converted game (gamepack.c), started with no
++ * arguments (a double-click): everything is beside the program -- fs/app0 the game's folder the converter made, with
++ * code/ its code and memory images; the log in nativ.log (a windowed program has no console); a test's env.txt
++ * (KEY=VALUE lines) over all of it. The pack's RUN_ENV names its modules (RECOMP_MODULES, relative to here) and its
++ * entry point (RECOMP_PACK_ENTRY). */
++#ifdef _WIN32
++#include <windows.h>
++#endif
++static void desktop_pack(int *argc, char ***argv) {
++	if (*argc >= 3) return;   /* (started the developer's way: image and entry given) */
++	char *base = SDL_GetBasePath() ? (char *)SDL_GetBasePath() : (char *)".";
++	if (chdir(base)) return;
++	FILE *e = fopen("env.txt", "r");
++	if (e) {
++		char line[1024];
++		while (fgets(line, sizeof line, e)) {
++			char *eq = strchr(line, '='); if (!eq || line[0] == '#' || eq == line) continue;
++			*eq = 0; char *v = eq + 1; v[strcspn(v, "\r\n")] = 0;
++#ifdef _WIN32
++			_putenv_s(line, v);
++#else
++			setenv(line, v, 1);
++#endif
++		}
++		fclose(e);
++	}
++	if (!getenv("RECOMP_LOG_CONSOLE")) {   /* (the previous run's log kept beside it: a crash report) */
++		remove("nativ-prev.log"); rename("nativ.log", "nativ-prev.log");
++		freopen("nativ.log", "w", stderr); freopen("nativ.log", "a", stdout); setvbuf(stderr, 0, _IONBF, 0);
++	}
++	static const char *dflt[][2] = { {"RECOMP_GAME_PACK", "fs/app0/code/game.dll"}, {"RECOMP_FS", "fs"}, {"RECOMP_SHADER_CACHE", "shader_cache"},
++		{"RECOMP_METRICS", "1"}, {"RECOMP_ONLINE", "1"}, {"RECOMP_ONLINE_OVERLAY", "1"} };
++	for (unsigned i = 0; i < sizeof dflt / sizeof *dflt; i++) if (!getenv(dflt[i][0])) {
++#ifdef _WIN32
++		_putenv_s(dflt[i][0], dflt[i][1]);
++#else
++		setenv(dflt[i][0], dflt[i][1], 0);
++#endif
++	}
++	builtin_env();   /* (now: the pack's RUN_ENV names the entry point) */
++	static char *args[4]; args[0] = (*argv)[0]; args[1] = "fs/app0/code/game.img"; args[2] = getenv("RECOMP_PACK_ENTRY") ? getenv("RECOMP_PACK_ENTRY") : "0"; args[3] = "100000000000";
++	*argc = 4; *argv = args;
++	fprintf(stderr, "    the game's folder: %sfs/app0\n", base);
++}
++#endif
++#if !defined(__ANDROID__)
++#ifdef _WIN32
++#include <windows.h>
++#endif
++/* RECOMP_WAIT_PID: started again by the menu's Restart (lbp_menu.inc) -- the old run is let finish first (its log, its saves,
++ * its network ports), at most 15 s */
++static void wait_old_run(void) {
++	const char *w = getenv("RECOMP_WAIT_PID"); const long pid = w ? atol(w) : 0;
++	if (pid <= 0) return;
++#ifdef _WIN32
++	HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
++	if (h) { WaitForSingleObject(h, 15000); CloseHandle(h); }
++	_putenv_s("RECOMP_WAIT_PID", "");
++#else
++	for (int i = 0; i < 1500 && kill((pid_t)pid, 0) == 0; i++) usleep(10000);
++	unsetenv("RECOMP_WAIT_PID");
++#endif
++}
++#endif
++char **recomp_argv;   /* (as started: lbp_menu.inc's Restart starts the program again the same way) */
  int main(int argc, char **argv) {
++	recomp_argv = argv;
++#if !defined(__ANDROID__)
++	wait_old_run();
++#endif
++#if defined(RECOMP_GAMEPACK) && !defined(__ANDROID__)
++	desktop_pack(&argc, &argv);
++#endif
  	builtin_env();
 +#ifdef RECOMP_GAMEPACK
 +	{ extern int gamepack_load(void); if (!gamepack_load()) return 1; }   /* (the game's code, from the player's files: gamepack.c) */
@@ -672,7 +774,7 @@ index 07b1817..5316533 100644
  #ifdef __linux__
  	/* RECOMP_DEBUGGABLE=1: let any process attach a debugger (Yama ptrace_scope 1 only allows the
  	 * parent): `gdb -p` / `eu-stack -p` thread dumps of a stalled run without root */
-@@ -908,6 +922,17 @@ int main(int argc, char **argv) {
+@@ -908,6 +995,17 @@ int main(int argc, char **argv) {
  		char list[4096]; snprintf(list, sizeof list, "%s", getenv("RECOMP_MODULES"));
  		for (char *p = strtok(list, ","); p; p = strtok(0, ",")) load_image(p);
  	}
@@ -1497,7 +1599,7 @@ index 8226b9c..17610b0 100644
  /* present: a readback the GPU has not finished and that present would wait for (gfx_gpu.c readbacks_complete_at_present:
   * RECOMP_GPU_READBACK_AGE presents old) is waited for BEFORE the lock is taken, so the render thread keeps recording the
 diff --git a/runtime/gfx/gfx_gpu.c b/runtime/gfx/gfx_gpu.c
-index 6d364ff..9dbc845 100644
+index 6d364ff..d7c6b56 100644
 --- a/runtime/gfx/gfx_gpu.c
 +++ b/runtime/gfx/gfx_gpu.c
 @@ -370,6 +370,10 @@ void *gfx_gpu_create_device(void) {
@@ -1511,7 +1613,37 @@ index 6d364ff..9dbc845 100644
  		uint32_t vk10[55] = {0}; vk10[0] = 1; vk10[26] = 1;   /* VkPhysicalDeviceFeatures, 55 VkBool32 in the spec's order: [0] robustBufferAccess, [26] fragmentStoresAndAtomics */
  		SDL_GPUVulkanOptions vo = {0}; vo.vulkan_api_version = 1u << 22; vo.vulkan_10_physical_device_features = vk10;   /* (VK_MAKE_VERSION(1, 0, 0): SDL's own default) */
  		SDL_PropertiesID p = SDL_CreateProperties();
-@@ -676,8 +680,72 @@ static void warm_release(ShaderEntry *e, SDL_GPUGraphicsPipeline *pipe) {   /* a
+@@ -388,6 +392,29 @@ void *gfx_gpu_create_device(void) {
+ #else
+ 	if (!d) d = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL, false, 0);
+ #endif
++#ifdef _WIN32
++	/* a PC whose graphics have no Vulkan (an older Intel, a basic display driver): Vulkan over Direct3D 12 (Mesa's Dozen) when
++	 * the program brings it -- dzn/ beside it, with the Khronos loader -- slower, but the game plays. RECOMP_GPU_DZN=1 tries
++	 * it first (a test on a machine that has Vulkan). */
++	{	const char *force = getenv("RECOMP_GPU_DZN"); const int first = force && *force == '1';
++		char *bp = (char *)SDL_GetBasePath(); char json[1024], loader[1024];
++		snprintf(json, sizeof json, "%sdzn\\dzn_icd.x86_64.json", bp ? bp : ""); snprintf(loader, sizeof loader, "%sdzn\\vulkan-1.dll", bp ? bp : "");
++		if ((!d || first) && !(force && *force == '0') && access(json, 0) == 0 && access(loader, 0) == 0) {
++			if (d) { SDL_DestroyGPUDevice(d); d = 0; }
++			_putenv_s("VK_DRIVER_FILES", json); _putenv_s("VK_ICD_FILENAMES", json);   /* (the loader's newer and older names: only Dozen) */
++			SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, loader);
++			uint32_t vk10[55] = {0}; vk10[0] = 1;
++			SDL_GPUVulkanOptions vo = {0}; vo.vulkan_api_version = 1u << 22; vo.vulkan_10_physical_device_features = vk10;
++			SDL_PropertiesID p = SDL_CreateProperties();
++			SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
++			SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
++			SDL_SetPointerProperty(p, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &vo);
++			d = SDL_CreateGPUDeviceWithProperties(p); SDL_DestroyProperties(p);
++			vk_fragment_stores = 0;   /* (asked for robustBufferAccess alone: the visibility tests stay off) */
++			fprintf(stderr, "    gpu: no Vulkan of the graphics card's own%s: Vulkan over Direct3D 12 (Dozen) %s\n", first ? " (RECOMP_GPU_DZN=1)" : "", d ? "in use" : "didn't start either");
++		}
++	}
++#endif
+ #ifdef RECOMP_MTL_ARCHIVE
+ 	if (d && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_METALLIB) && msl_cache_dir() && !msl_salt()) mtl_archive_on = mtl_archive_open(msl_cache_dir(), msl_lib_store);
+ #endif
+@@ -676,8 +703,72 @@ static void warm_release(ShaderEntry *e, SDL_GPUGraphicsPipeline *pipe) {   /* a
  }
  static void warm_unref(ShaderEntry *e) { if (e && !__atomic_sub_fetch(&e->wrefs, 1, __ATOMIC_ACQ_REL)) warm_release(e, 0); }
  static void bq_release(void);   /* (the build queue, below) */
@@ -1584,7 +1716,7 @@ index 6d364ff..9dbc845 100644
  	SDL_GPUShader *sh = make_shader(&j->m, j->is_frag, j->nsmp, j->nsbuf, j->addr, &bt);
  	usse_spirv_free(&j->m);
  	if (hitch_log() && !e->prebuilt) fprintf(stderr, "    gpu hitch: %s shader %#x kind %d snap %#x layout %08x %s in %.2f ms (translate %.2f, msl %.2f%s, compile %.2f)\n", j->is_frag ? "fragment" : "vertex", j->addr, e->kind, e->snap_mask, e->layout_hash,
-@@ -696,6 +764,8 @@ static int bq_inflight;   /* queued or building (or waiting for their shaders: b
+@@ -696,6 +787,8 @@ static int bq_inflight;   /* queued or building (or waiting for their shaders: b
  static BuildJob *bq_wait;   /* pipeline jobs whose shaders are still building (gpu_overlap): queued by bq_release as each shader is done */
  static BuildJob *bq_head[4], *bq_tail[4];   /* [0] pipelines (their shaders are done: nearest to drawing), [1] shaders, [2] the prebuilds of programs the game registered (a level's, on its load screen),
                                                * [3] the bulk prebuilds (the warm-up of every recipe, the predicted pass): low, [3] only when [2] is empty */
@@ -1593,7 +1725,7 @@ index 6d364ff..9dbc845 100644
  static int bq_low;   /* the recipes' jobs not done yet (BuildJob.prebuild): not the game waiting (gfx_gpu_build_status) */
  static int bq_low_active, bq_low_cap;   /* workers on bq_head[2] and [3] jobs now, and at most: RECOMP_SHADER_PREBUILD_RESERVE (default 2) stay free for what a draw
                                           * wants -- with all 8 on prebuilds, a draw's promoted build waited for one of them to finish a cold compile of up to ~2 s */
-@@ -720,6 +790,7 @@ static void *build_worker(void *arg) {
+@@ -720,6 +813,7 @@ static void *build_worker(void *arg) {
  		pthread_mutex_unlock(&bq_m);
  		if (j->is_pipe == 2) view_variant_build(&j->vj); else if (j->is_pipe) pipeline_build(&j->pj); else shader_build(&j->sj);
  		const int pre = j->prebuild; free(j);
@@ -1601,7 +1733,7 @@ index 6d364ff..9dbc845 100644
  		pthread_mutex_lock(&bq_m); if (pre) bq_low--; if (q >= 2) { bq_low_active--; bq_bulk_active -= q == 3; pthread_cond_signal(&bq_c); } bq_running--; if (!--bq_inflight || !bq_running) pthread_cond_broadcast(&bq_idle); pthread_mutex_unlock(&bq_m);
  	}
  	return 0;
-@@ -751,10 +822,20 @@ static void bq_release(void) {   /* the waiting pipelines whose shaders are both
+@@ -751,10 +845,20 @@ static void bq_release(void) {   /* the waiting pipelines whose shaders are both
  static int build_enqueue(BuildJob *src) {   /* 0: no worker -- the caller builds it */
  	if (!bq_workers) {
  		const char *e = getenv("RECOMP_GPU_ASYNC_THREADS"); long ncpu = plat_cpu_count();
@@ -1624,7 +1756,7 @@ index 6d364ff..9dbc845 100644
  		  pthread_mutex_lock(&bq_m); bq_low_cap = bq_workers - keep < 1 ? 1 : bq_workers - keep; pthread_mutex_unlock(&bq_m); }
  		fprintf(stderr, "    gpu: shaders and pipelines build asynchronously on %d worker thread%s (RECOMP_GPU_ASYNC=0: on the render thread)\n", bq_workers, bq_workers == 1 ? "" : "s");
  	}
-@@ -784,14 +865,14 @@ static void bq_promote_locked(ShaderEntry *e, struct PipeEntry *p) {
+@@ -784,14 +888,14 @@ static void bq_promote_locked(ShaderEntry *e, struct PipeEntry *p) {
  			if (e ? !(j->is_pipe == 0 && j->sj.e == e) : !(j->is_pipe == 1 && j->pj.p == p)) continue;
  			if (prev) prev->next = j->next; else bq_head[lq] = j->next;
  			if (bq_tail[lq] == j) bq_tail[lq] = prev;
@@ -1641,7 +1773,7 @@ index 6d364ff..9dbc845 100644
  		if (j->pj.vse && j->pj.vse->low) { j->pj.vse->low = 0; bq_promote_locked(j->pj.vse, 0); }
  		if (j->pj.fse && j->pj.fse->low) { j->pj.fse->low = 0; bq_promote_locked(j->pj.fse, 0); }
  		return;
-@@ -1287,6 +1368,13 @@ static void tring_end(SDL_GPUCommandBuffer *cmd, uint32_t lo, uint32_t hi) {   /
+@@ -1287,6 +1391,13 @@ static void tring_end(SDL_GPUCommandBuffer *cmd, uint32_t lo, uint32_t hi) {   /
  static void upload_texture(TexEntry *e, const GfxTexture *t) {
  	int cube = ((t->u_mode >> 4) & 3) == 3, levels = cube ? gfx_texture_cube_levels(t) : gfx_texture_levels(t), layers = cube ? 6 : 1;
  	const int had_mips = e->levels > 1;
@@ -1655,7 +1787,7 @@ index 6d364ff..9dbc845 100644
  	e->chash = hash_bytes(G(t->data), e->span); e->levels = levels;   /* what the GPU texture holds (~10 us for 256 KB) */
  	int wide = tex_wide(t->format); uint32_t bpp = wide ? 16 : 4;
  	batch_retire(e->tex, "texture re-upload");   /* its own command buffer runs before the pending draws that sampled the old content */
-@@ -1373,7 +1461,8 @@ decode:
+@@ -1373,7 +1484,8 @@ decode:
  		SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
  		if (!xb || nxb >= 6 * 16) break;
  		xbs[nxb++] = xb;
@@ -1665,7 +1797,7 @@ index 6d364ff..9dbc845 100644
  		t_up_xfer += us_now() - tx0;
  		SDL_GPUTextureTransferInfo src = { .transfer_buffer = xb, .pixels_per_row = lv.width, .rows_per_layer = lv.height };
  		SDL_GPUTextureRegion dst = { .texture = e->tex, .mip_level = (Uint32)l, .layer = (Uint32)f, .w = lv.width, .h = lv.height, .d = 1 };
-@@ -1541,7 +1630,7 @@ static TexEntry *get_texture(const GfxTexture *t) {
+@@ -1541,7 +1653,7 @@ static TexEntry *get_texture(const GfxTexture *t) {
  			}
  			tex_bytes -= e->bytes;
  			batch_retire(e->tex, "texture released");   /* its samplers go too: they are only bound with it */
@@ -1674,7 +1806,7 @@ index 6d364ff..9dbc845 100644
  			for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (e->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), e->samp[a][b][c][d]);
  			free(e->ph);
  		}
-@@ -1825,7 +1914,8 @@ static int fetch_blit(void) {
+@@ -1825,7 +1937,8 @@ static int fetch_blit(void) {
  static int present_nosync(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PRESENT_NOSYNC"); v = e && *e && *e != '0'; } return v; }
  static void render_scale_init(void) {
  	static int done; if (done) return; done = 1;
@@ -1684,7 +1816,7 @@ index 6d364ff..9dbc845 100644
  	if (n < 1) n = 1; if (n > RSCALE_MAX) n = RSCALE_MAX;
  	if (getenv("RECOMP_GFX_CHECK")) n = 1;
  	rscale = n; rscale_x = want_rscale_x(n); metrics_set_render_scale(n);
-@@ -1889,12 +1979,12 @@ static int trace_sync(void) {   /* RECOMP_GPU_TRACE_SYNC=1: every sync, flush an
+@@ -1889,12 +2002,12 @@ static int trace_sync(void) {   /* RECOMP_GPU_TRACE_SYNC=1: every sync, flush an
   * the depth-only scratch target, aborted in SDL's pending-destroy list (pointer being freed was not
   * allocated) */
  static void target_release(TargetEntry *e) {
@@ -1703,7 +1835,7 @@ index 6d364ff..9dbc845 100644
  	e->color = e->fetch_copy = e->lo = e->snap = e->depth = e->own_depth = e->mv = 0;
  }
  /* FSR upscaling (M4, RECOMP_FSR_RENDER=<n> below the render scale): the main target -- by its address and size, last
-@@ -2040,7 +2130,13 @@ static void target_upload_from_guest(TargetEntry *e) {
+@@ -2040,7 +2153,13 @@ static void target_upload_from_guest(TargetEntry *e) {
  	if (!bytes) floats_to_texels(e->kind, f, raw, npx);
  	SDL_GPUTransferBufferCreateInfo xci = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = n };
  	SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
@@ -1718,7 +1850,7 @@ index 6d364ff..9dbc845 100644
  	free(f); free(raw);
  	SDL_GPUTexture *up = TSCALED(e) && target_lo(e) ? e->lo : e->color;   /* scaled: the 1x copy, then each pixel replicated up */
  	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu()); SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
-@@ -2065,6 +2161,11 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
+@@ -2065,6 +2184,11 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
  	uint32_t npx = e->width * e->height, n = kind_bytes(e->kind) * npx;
  	SDL_GPUTransferBufferCreateInfo xci = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = n };
  	SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
@@ -1730,7 +1862,7 @@ index 6d364ff..9dbc845 100644
  	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
  	SDL_GPUTexture *down = e->color;
  	if (TSCALED(e) && target_lo(e)) {   /* scaled: one sample of each pixel's n x n block, into the 1x copy (nearest: the guest's bytes are a sample, not a blend -- a packed G-buffer averaged is garbage) */
-@@ -2079,8 +2180,8 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
+@@ -2079,8 +2203,8 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
  	SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
  	SDL_WaitForGPUFences(gpu(), true, &fence, 1); SDL_ReleaseGPUFence(gpu(), fence);
  	const uint8_t *map = SDL_MapGPUTransferBuffer(gpu(), xb, false);
@@ -1741,7 +1873,7 @@ index 6d364ff..9dbc845 100644
  	SDL_ReleaseGPUTransferBuffer(gpu(), xb);
  }
  /* an 8-bit target whose guest format is the GPU texture's own byte layout (gfx_target_plain_rgba8): guest memory takes the
-@@ -2188,6 +2289,7 @@ static void pipeline_build(PipeJob *j) {
+@@ -2188,6 +2312,7 @@ static void pipeline_build(PipeJob *j) {
  	if (mtl_archive_on) mtl_archive_want_clear();   /* (if SDL made none) */
  #endif
  	uint64_t dt = us_now() - tpb0; __atomic_add_fetch(&t_pipe_build, dt, __ATOMIC_RELAXED); __atomic_add_fetch(&n_pipe_builds, 1, __ATOMIC_RELAXED);
@@ -1749,7 +1881,7 @@ index 6d364ff..9dbc845 100644
  	if (hitch_log() && (dt > 300 || j->async) && !j->p->prebuilt) fprintf(stderr, "    gpu hitch: pipeline %#x/%#x created in %.2f ms%s\n", j->vprog, j->fprog, dt / 1e3, j->async ? " (by a worker)" : "");
  	if (!pp) fprintf(stderr, "    gpu: pipeline %#x/%#x: %s\n", j->vprog, j->fprog, SDL_GetError());
  	j->p->pipe = pp;
-@@ -2277,12 +2379,12 @@ static void pipe_create_info(const GfxDraw *d, const ShaderEntry *vs, const Shad
+@@ -2277,12 +2402,12 @@ static void pipe_create_info(const GfxDraw *d, const ShaderEntry *vs, const Shad
  		bs.alpha_blend_op = conv_blendop(af);
  	}
  	if (fs->fzero) {   /* a FRAGCOLOR program's blend-unit variant (gfx_gpu_draw: no GXM blend of its own): the module outputs X (and 1 - K), the target supplies the colour it read */
@@ -1765,7 +1897,7 @@ index 6d364ff..9dbc845 100644
  	}
  	/* SceGxmColorMask (A=1 R=2 G=4 B=8) -> SDL_GPUColorComponentFlags (R=1 G=2 B=4 A=8); forced to
  	 * nothing when the fragment program itself is disabled (depth/stencil still ran, above) */
-@@ -2440,8 +2542,8 @@ static DepthEntry *depth_entry_for(const GfxTarget *t, int sx, int sy, int *fres
+@@ -2440,8 +2565,8 @@ static DepthEntry *depth_entry_for(const GfxTarget *t, int sx, int sy, int *fres
  		}
  	}
  	DepthEntry *d = slot ? slot : oldest;
@@ -1776,7 +1908,7 @@ index 6d364ff..9dbc845 100644
  	memset(d, 0, sizeof *d); d->key = key; d->w = t->stride; d->h = t->height; d->sx = (uint8_t)sx; d->sy = (uint8_t)sy; d->ds_stride = t->ds_stride ? t->ds_stride : t->stride; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; d->used = ++depthg_clock; d->gen = d->zgen = ++write_clock;
  	d->tex = depth_texture(d);
  	if (fresh) *fresh = 1;
-@@ -2631,7 +2733,7 @@ static TargetEntry *scratch_target(const GfxTarget *t) {
+@@ -2631,7 +2756,7 @@ static TargetEntry *scratch_target(const GfxTarget *t) {
  	TargetEntry *e = &scratch_entry;
  	uint8_t sx, sy; target_scale(t->width, t->height, &sx, &sy);
  	if (!e->color || e->width != t->stride || e->height != t->height || e->sx != sx || e->sy != sy) {
@@ -1785,7 +1917,7 @@ index 6d364ff..9dbc845 100644
  		memset(e, 0, sizeof *e); e->width = t->stride; e->height = t->height; e->kind = TK_U8; e->sx = sx; e->sy = sy;
  		SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = kind_format(e->kind), .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
  			.width = TSX(e, e->width), .height = TSY(e, e->height), .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
-@@ -4127,7 +4229,7 @@ static TexEntry *view_entry(const GfxTexture *tex, SDL_GPUTextureFormat vfmt, in
+@@ -4127,7 +4252,7 @@ static TexEntry *view_entry(const GfxTexture *tex, SDL_GPUTextureFormat vfmt, in
  	if (nviews < MAXVIEW) v = &views[nviews++];
  	else { v = &views[0]; for (int i = 1; i < MAXVIEW; i++) if (views[i].used < v->used) v = &views[i];
  		batch_retire(v->tex, "view released");
@@ -1794,7 +1926,7 @@ index 6d364ff..9dbc845 100644
  		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]); }
  	memset(v, 0, sizeof *v); v->addr = tex->data; v->format = tex->format; v->width = tex->width; v->height = tex->height; v->layout = layout; v->used = ++tex_clock; v->vfmt = vfmt; v->sx = (uint8_t)sx; v->sy = (uint8_t)sy;
  	SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = vfmt, .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-@@ -4218,7 +4320,13 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
+@@ -4218,7 +4343,13 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
  		if (scene_snap) snap = 1;
  		else if (!scene_entry->self_read) { scene_entry->self_read = 1; fprintf(stderr, "    gpu: target %#x %ux%u read under its own draw (texture %#x %ux%u, draw clip %d,%d-%d,%d): its scenes start from guest memory\n", scene_entry->addr, scene_entry->width, scene_entry->height, tex->data, tex->width, tex->height, cur_wx0, cur_wy0, cur_wx1, cur_wy1); }
  	}
@@ -1809,7 +1941,7 @@ index 6d364ff..9dbc845 100644
  	TargetEntry *best = 0; DepthEntry *dbest = 0;
  	for (int ti = 0; ti < ntargets; ti++) {   /* the newest target holding the texture's first texel */
  		TargetEntry *te2 = &targets[ti]; if (!te2->color) continue;
-@@ -4490,7 +4598,13 @@ static void fetch_apply(struct FetchJob *f, BatchEvent *e) {
+@@ -4490,7 +4621,13 @@ static void fetch_apply(struct FetchJob *f, BatchEvent *e) {
  	n_fetch_narrowed++;
  }
  static void fetch_narrow(const GfxDraw *d, const ShaderEntry *vs, BatchEvent *e, uint32_t vw, int sx0, int sy0, int sx1, int sy1) {
@@ -1824,7 +1956,7 @@ index 6d364ff..9dbc845 100644
  	if (fn_threads < 0) {
  		const char *v = getenv("RECOMP_FETCH_BBOX_THREADS"); int nc = plat_cpu_count() / 2; fn_threads = v ? atoi(v) : nc < 1 ? 1 : nc > 4 ? 4 : nc;
  		for (int i = 0; i < fn_threads; i++) { pthread_t t; if (pthread_create(&t, 0, fn_worker, 0)) { fn_threads = i; break; } pthread_detach(t); }
-@@ -5330,7 +5444,14 @@ static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burs
+@@ -5330,7 +5467,14 @@ static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burs
  static void build_wait(const int *pending) {
  	uint64_t t0 = us_now();
  	if (__atomic_load_n(pending, __ATOMIC_ACQUIRE)) __atomic_store_n(&build_wait_since, SDL_GetTicksNS() | 1, __ATOMIC_RELAXED);
@@ -1839,7 +1971,7 @@ index 6d364ff..9dbc845 100644
  	const uint64_t w0 = __atomic_exchange_n(&build_wait_since, 0, __ATOMIC_RELAXED);
  	if (w0) __atomic_add_fetch(&build_wait_total, SDL_GetTicksNS() - w0, __ATOMIC_RELAXED);
  	t_shader += us_now() - t0;
-@@ -5848,9 +5969,57 @@ static void prep_update(void) {   /* each warm-up step: the rate, and whether to
+@@ -5848,9 +5992,57 @@ static void prep_update(void) {   /* each warm-up step: the rate, and whether to
  		__atomic_store_n(&prep_state, PREP_CARD, __ATOMIC_RELEASE); prep_workers(1);
  	} else { fprintf(stderr, "    gpu: shader prep: %u of %d builds in %.1f s, about %.0f s left: no card\n", b, prep_total, el, eta); __atomic_store_n(&prep_state, PREP_QUIET, __ATOMIC_RELEASE); }
  }
@@ -1897,7 +2029,7 @@ index 6d364ff..9dbc845 100644
  	const int st = __atomic_load_n(&prep_state, __ATOMIC_ACQUIRE);
  	const int d = (int)__atomic_load_n(&prep_built, __ATOMIC_RELAXED);
  	*total = prep_total; *done = d < prep_total ? d : prep_total;
-@@ -5859,12 +6028,27 @@ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
+@@ -5859,12 +6051,27 @@ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
  	return st == PREP_CARD ? 1 : st == PREP_BACKGROUND ? 2 : 0;
  }
  void gfx_gpu_shader_prep_skip(void) {   /* the card's Skip (any thread): the game goes on, the builds behind it */
@@ -1927,7 +2059,7 @@ index 6d364ff..9dbc845 100644
  }
  static void warm_recipes_done(void) {   /* the recipes' warm-up is queued: the predicted shaders next, or done */
  	prep_finish();
-@@ -5992,7 +6176,7 @@ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
+@@ -5992,7 +6199,7 @@ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
  }
  void gfx_gpu_draw(const GfxDraw *d) {
  	if (!gpu() || !scene_entry) { if (!gpu() || scene_soft) gfx_soft_draw(d); return; }   /* (no target and no software scene: nothing begun to draw into -- dropped) */
@@ -1936,7 +2068,7 @@ index 6d364ff..9dbc845 100644
  	if (ao_scene) ao_note_draw(d);   /* the main scene's camera, for its ambient occlusion */
  	if (d->clip_mode == 0x40000000u) return;   /* SCE_GXM_REGION_CLIP_ALL: nothing drawn (gfx_soft.c's record_tri agrees); scene_first_draw untouched so the next real draw still clears if it's the scene's first */
  	/* SCE_GXM_PRIMITIVE_POINTS: point sprites, expanded to quads on the CPU by gfx_soft.c's
-@@ -6077,16 +6261,18 @@ void gfx_gpu_draw(const GfxDraw *d) {
+@@ -6077,16 +6284,18 @@ void gfx_gpu_draw(const GfxDraw *d) {
  	/* fetch mode 1 (no framebuffer read: Vulkan) and a FRAGCOLOR program whose use of the colour it reads is a
  	 * blend the blend unit can do (usse_fragment_fb_blend -- Uncharted's deferred lights add into the HDR target,
  	 * its particles alpha-blend into it in the shader): that variant and blend, instead of a copy of the whole
@@ -1959,7 +2091,7 @@ index 6d364ff..9dbc845 100644
  		for (int i = 0; i < ntold; i++) if (told[i] == h) seen = 1;
  		if (!seen && ntold < 64) { told[ntold++] = h; fprintf(stderr, "    gpu: fragment %#x reads the framebuffer and %s blending, no copy\n", d->fprog, what[g_fzero_draw]); }
  	}
-@@ -6632,13 +6818,13 @@ static void apply_render_scale(int n) {
+@@ -6632,13 +6841,13 @@ static void apply_render_scale(int n) {
  	target_release(&scratch_entry); memset(&scratch_entry, 0, sizeof scratch_entry);
  	for (int i = 0; i < MAXDEPTHG; i++) {
  		DepthEntry *d = &depthsg[i];
@@ -1976,7 +2108,7 @@ index 6d364ff..9dbc845 100644
  		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]);
  		memset(v, 0, sizeof *v);
  	}
-@@ -6785,6 +6971,7 @@ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pi
+@@ -6785,6 +6994,7 @@ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pi
  	}
  	gpu_frame_no++;   /* textures are re-checked against guest memory from here on */
  	if (gpu()) recipes_step();
@@ -4195,6 +4327,15 @@ index f051b47..45c90f2 100644
  double plat_cpu_seconds(void) {
  	struct rusage ru; getrusage(RUSAGE_SELF, &ru);
  	return ru.ru_utime.tv_sec + ru.ru_utime.tv_usec / 1e6 + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec / 1e6;
+diff --git a/runtime/platform/platform_win32.c b/runtime/platform/platform_win32.c
+index 0220bb8..7957a58 100644
+--- a/runtime/platform/platform_win32.c
++++ b/runtime/platform/platform_win32.c
+@@ -143,3 +143,4 @@ void plat_random(void *buf, size_t n) {   /* the system's own generator (bcrypt.
+ 	LARGE_INTEGER t; QueryPerformanceCounter(&t);
+ 	for (size_t i = 0; i < n; i++) ((unsigned char *)buf)[i] = (unsigned char)(t.QuadPart >> (i % 56)) ^ (unsigned char)(GetTickCount() >> (i % 24));
+ }
++void plat_prefer_fast_cores(void) {}   /* (Windows schedules hybrid processors itself: Thread Director) */
 diff --git a/runtime/tests/README.md b/runtime/tests/README.md
 index 785f6ca..6eb6d4a 100644
 --- a/runtime/tests/README.md
@@ -4238,7 +4379,7 @@ index 213c5d1..623fb28 100644
  }
  static void test_silence(void) {   /* port 1 (VOICE, 256 samples) is open */
 diff --git a/runtime/ui/overlay.cpp b/runtime/ui/overlay.cpp
-index 276150e..327ba33 100644
+index 276150e..25af74c 100644
 --- a/runtime/ui/overlay.cpp
 +++ b/runtime/ui/overlay.cpp
 @@ -51,11 +51,17 @@
@@ -4263,7 +4404,7 @@ index 276150e..327ba33 100644
  int net_online(void); const char *net_online_needs(void);
  /* display.c */
  void display_set_paused(int on);
-+extern "C" int window_thor(void);
++extern "C" int window_thor(void); extern "C" int window_lbp_pc(void);
 +static const char *thor_of(const char *s) { return window_thor() ? thorlang::of(s) : s; }   /* (the system cards' words, in the game's language) */
  /* window.c */
  int window_get_aspect(void); void window_set_aspect(int mode);
@@ -4277,7 +4418,15 @@ index 276150e..327ba33 100644
  int display_pstv_looked(void);   /* display.c: the game asked for a PS TV's pad (the controller layout row applies) */
  /* window.c: the swapchain's size in pixels (0 x 0 before the first frame); wider aspect support */
  void window_pixel_size(uint32_t *w, uint32_t *h);
-@@ -131,7 +139,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
+@@ -113,6 +121,7 @@ static bool g_has_window;      /* overlay_init was given a real SDL_Window: the
+  * like every other flag that crosses those threads (rscale_req, osd_level_v). g_paused: Game > Pause
+  * in the menu bar -- the game held (display.c, as for the menu) with nothing but a banner on screen */
+ static std::atomic<bool> g_open, g_want_quit, g_want_capture, g_paused;
++static bool g_lbp_adv;   /* LittleBigPlanet's menu (lbp_menu.inc): Nativ's own instead -- its Advanced settings -- till the menu closes */
+ static std::atomic<bool> g_intro;                 /* the touch card is up (the game paused under it) */
+ static void intro_end(void); static void build_intro(void);
+ static std::atomic<bool> g_prep_card;             /* the shader prep card is up (in the menu's open state: the game paused, input to the card) */
+@@ -131,7 +140,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
  	ImGuiIO &io = ImGui::GetIO();
  	io.IniFilename = nullptr;   /* never write imgui.ini into the game's own run directory */
  	/* (keyboard/gamepad navigation: set per frame in render_frame -- on with the full menu only) */
@@ -4290,7 +4439,7 @@ index 276150e..327ba33 100644
  		depends on a DPI scale the headless path never sets, and picks a degenerate (zero-size) one */
  	ui::apply(15.0f, 1.0f);     /* the launcher's look (ui_theme.h), a point smaller: the menu sits over a 960x544 game */
  	g_has_window = window != nullptr; g_window = window;
-@@ -166,7 +178,8 @@ int overlay_cancel_rebind(void) {   /* Escape: a rebind in progress stops, the m
+@@ -166,7 +179,8 @@ int overlay_cancel_rebind(void) {   /* Escape: a rebind in progress stops, the m
  /* every pause goes through here: display.c freezes the game's clock for exactly the time the menu is up
   * or Game > Pause is on, whichever lasts longer (overlay_game_paused is what display.c and window.c's
   * audio actually poll) */
@@ -4300,8 +4449,13 @@ index 276150e..327ba33 100644
  void overlay_open(void) { if (g_ctx) { intro_end(); g_open = true; apply_pause(); } }   /* (F10 over the touch card: it's skipped) */
  static void intro_end(void) {   /* the touch card, done or skipped: never again */
  	if (!g_intro) return;
-@@ -180,9 +193,15 @@ void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't
- 	g_quit_card = false; g_rebind = g_prebind = -1; g_prebind_end = 0;
+@@ -177,12 +191,19 @@ void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't
+ 	if (g_layout_card) { g_layout_card = false; g_layout_ask = 0; g_layout_answer = 1; }   /* (Escape on the layout card: touch, the default) */
+ 	intro_end();
+ 	if (g_prep_card) { g_prep_card = false; gfx_gpu_shader_prep_skip(); }   /* (the card closed before the builds were done: Skip) */
+-	g_quit_card = false; g_rebind = g_prebind = -1; g_prebind_end = 0;
++	g_quit_card = false; g_rebind = g_prebind = -1; g_prebind_end = 0; g_lbp_adv = false;
++	if (window_lbp_pc() && g_open && !settings_has("lbp_pc_help_shown")) { settings_set_int("lbp_pc_help_shown", 1); settings_save(); }   /* (the first start's Help page: seen) */
  	g_open = false; g_paused = false; apply_pause();
  }
 -void overlay_toggle(void) { if (g_open) overlay_close(); else overlay_open(); }
@@ -4318,7 +4472,7 @@ index 276150e..327ba33 100644
  int overlay_wants_quit(void) { return g_want_quit.exchange(false); }
  int overlay_quit_confirm(void) {   /* (window.c, on a request to close the window) 1: the card is up now; 0: it already was, or can't be: quit */
  	if (!g_ctx || !g_has_window || g_quit_card) return 0;
-@@ -281,6 +300,13 @@ static const char *const g_shortcuts[][3] = {
+@@ -281,6 +302,13 @@ static const char *const g_shortcuts[][3] = {
  	{"Mark the log (for a bug report: \"that just happened\")", "F5", "\u2014"},
  	{"Recentre the gyro", "\u2014", "R3"},
  };
@@ -4332,7 +4486,7 @@ index 276150e..327ba33 100644
  static void volume_slider(void) {   /* (the bar's Game menu) */
  	prefs_load();
  	float pct = P.vol * 100.0f;
-@@ -470,24 +496,26 @@ static void page_game(void) {
+@@ -470,24 +498,26 @@ static void page_game(void) {
  extern "C" int camera_light(void); extern "C" void camera_light_set(int on);
  static void section_label(const char *s) { ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.4f)); ImGui::PushStyleColor(ImGuiCol_Text, ui::accent); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); }
  static void reference_table(const char *id, int (*count)(void), void (*row)(int, const char **, const char **, const char **)) {
@@ -4364,7 +4518,7 @@ index 276150e..327ba33 100644
  		ui::row("Play with", window_kbm_active() ? "Keyboard and mouse in use. Hold Alt (Option) to free the cursor -- it is then the touch screen."
  		                                          : "Controller in use. Automatic follows the last device you touch.");
  		{	static const char *const ids[3] = {"auto", "pad", "kbm"}, *const names[3] = {"Automatic##in", "Controller##in", "Keyboard & mouse##in"};
-@@ -504,6 +532,7 @@ static void page_controls(void) {
+@@ -504,6 +534,7 @@ static void page_controls(void) {
  		  if (ImGui::SliderFloat("##ms", &sens, 0.1f, 5.0f, "%.2f×", ImGuiSliderFlags_Logarithmic)) { settings_set_float("mouse_sens", sens); settings_save(); } }
  		ui::row("Invert vertical look");
  		{ bool inv = settings_int("mouse_invert", 0) != 0; if (ui::toggle("mi", &inv)) { settings_set_int("mouse_invert", inv ? 1 : 0); settings_save(); } }
@@ -4372,7 +4526,7 @@ index 276150e..327ba33 100644
  		ui::row("L and R buttons", "The shoulder pair that is the game's L and R (aim and fire in a shooter). The other pair holds the touch cursor, or is L2 and R2 in a PS TV layout.");
  		{ const char *b, *tr; shoulder_names(&b, &tr); char n0[40], n1[40]; snprintf(n0, sizeof n0, "Triggers (%s)##sb", tr); snprintf(n1, sizeof n1, "Bumpers (%s)##sb", b);
  		  const char *const names[2] = {n0, n1}; char cur[16]; int v = !strcmp(settings_str("shoulder_buttons", "triggers", cur, sizeof cur), "bumpers");
-@@ -524,6 +553,7 @@ static void page_controls(void) {
+@@ -524,6 +555,7 @@ static void page_controls(void) {
  		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2f×")) set_gyro_sens(P.gyro_sens);
  		ui::row("Recentre", "Makes the way the controller points now the centre. R3 does the same.");
  		if (ImGui::Button("Recentre the gyro")) motion_recenter();
@@ -4380,7 +4534,7 @@ index 276150e..327ba33 100644
  		ui::row("Rear camera", "What the Vita's camera sees -- Uncharted's parchment puzzles want a light. F7 switches the lamp.");
  		{	static const char *const ids[3] = {"light", "webcam", "dark"}, *const names[3] = {"A lamp##cam", "This computer's camera##cam", "Darkness##cam"};
  			char cur[16]; settings_str("camera", "light", cur, sizeof cur);
-@@ -531,14 +561,16 @@ static void page_controls(void) {
+@@ -531,14 +563,16 @@ static void page_controls(void) {
  			if (ui::segmented(names, 3, &v)) { settings_set_str("camera", ids[v]); settings_save(); }
  			if (v == 0) { bool lit = camera_light() != 0; ImGui::SameLine(); ImGui::TextDisabled("lamp"); ImGui::SameLine(); if (ui::toggle("lamp", &lit)) camera_light_set(lit ? 1 : 0); }
  		}
@@ -4399,7 +4553,7 @@ index 276150e..327ba33 100644
  		ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
  		const int nk = window_kb_count(), na = window_pad_count();
  		for (int i = 0; i < nk + (na - (nk - 4)); i++) {   // (the keys' rows; the pad's, from Cross on, share them; then the pad-only ones)
-@@ -548,7 +580,7 @@ static void page_controls(void) {
+@@ -548,7 +582,7 @@ static void page_controls(void) {
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (kb) { const char *k = window_kb_key_name(i); if (g_rebind == i) ImGui::TextColored(ui::accent, "Press a key…"); else ui::chip(k && *k ? k : "none", ui::text); }
  			ImGui::TableNextColumn();
@@ -4408,7 +4562,7 @@ index 276150e..327ba33 100644
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (a >= 0) { const int in = window_pad_input(a); if (g_prebind == a) ImGui::TextColored(ui::accent, "Press a button…"); else ui::chip(pad_input_label(in), in < 0 ? ui::muted : ui::text); }
  			ImGui::TableNextColumn();
-@@ -561,10 +593,12 @@ static void page_controls(void) {
+@@ -561,10 +595,12 @@ static void page_controls(void) {
  		}
  		ImGui::EndTable();
  	}
@@ -4424,7 +4578,7 @@ index 276150e..327ba33 100644
  	if (ui::rows_begin("bindscope")) {
  		ui::row("Different buttons for this game", "Off: every game uses the same keys and controller buttons. On: this game keeps its own, starting from the ones now.");
  		{ bool own = window_binds_own() != 0; if (ui::toggle("bo", &own)) window_binds_set_own(own ? 1 : 0); }
-@@ -583,20 +617,20 @@ static void page_help(void) {
+@@ -583,24 +619,26 @@ static void page_help(void) {
  		ImVec2 p = ImGui::GetCursorScreenPos(); const float h = ImGui::GetFontSize() * 1.5f;
  		ImGui::Dummy(ImVec2(ui::wordmark(ImGui::GetWindowDrawList(), p, h), h));
  	}
@@ -4449,7 +4603,13 @@ index 276150e..327ba33 100644
  static int g_select_tab = -1;   /* the bar asked for this page (open_page): selected on the menu's next frame, then -1 */
  static int g_section = TAB_DISPLAY;
  static void open_page(int tab) { g_select_tab = tab; overlay_open(); }
-@@ -652,7 +686,7 @@ static void build_ui(void) {
++#include "lbp_menu.inc"
+ static void build_ui(void) {
++	if (lbp_on() && !g_lbp_adv) { build_lbp(); return; }
+ 	ImGuiIO &io = ImGui::GetIO();
+ 	const float em = ImGui::GetFontSize();
+ 	if (g_select_tab >= 0) { g_section = g_select_tab; g_select_tab = -1; }
+@@ -652,7 +690,7 @@ static void build_ui(void) {
  	ImGui::BeginChild("page", ImVec2(0, -foot), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
  	ImGui::PopStyleColor();
  	ui::heading(g_tab_names[g_section], em * 1.25f);
@@ -4458,7 +4618,7 @@ index 276150e..327ba33 100644
  	if (focus_page) { ImGui::SetKeyboardFocusHere(); focus_page = false; }   /* (the page's first control) */
  	ImGui::Dummy(ImVec2(0, em * 0.2f));
  	static void (*const pages[TAB_N])(void) = {page_display, page_performance, page_game, page_controls, page_help};
-@@ -660,8 +694,9 @@ static void build_ui(void) {
+@@ -660,8 +698,9 @@ static void build_ui(void) {
  	ImGui::EndChild();
  	/* the foot */
  	ImGui::Dummy(ImVec2(0, em * 0.15f));
@@ -4470,7 +4630,7 @@ index 276150e..327ba33 100644
  	else { ImGui::SameLine(); ImGui::TextDisabled("Esc, F10 or the PS button closes this menu"); }
  	const char *quit = quit_label();
  	float qw = ImGui::CalcTextSize(quit).x + ImGui::GetStyle().FramePadding.x * 2;
-@@ -706,8 +741,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
+@@ -706,8 +745,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
  static void menu_game(void) {
  	if (ImGui::MenuItem(g_paused ? "Resume" : "Pause")) overlay_set_paused(!g_paused);
  	ImGui::TextUnformatted("Volume"); ImGui::SameLine(); volume_slider();
@@ -4481,7 +4641,7 @@ index 276150e..327ba33 100644
  	ImGui::Separator();
  	if (ImGui::MenuItem(quit_label())) g_want_quit = true;
  }
-@@ -841,7 +876,7 @@ extern "C" void overlay_toast_titled(const char *title, const char *body, double
+@@ -841,7 +880,7 @@ extern "C" void overlay_toast_titled(const char *title, const char *body, double
  	std::lock_guard<std::mutex> l(g_toast_mx);
  	if (g_toast_qn == 8) { std::memmove(g_toast_q, g_toast_q + 1, sizeof g_toast_q[0] * 7); g_toast_qn--; }   /* (a burst: the oldest unseen goes) */
  	Toast &q = g_toast_q[g_toast_qn++];
@@ -4490,18 +4650,18 @@ index 276150e..327ba33 100644
  	q.start = 0; q.until = seconds;   /* (a duration until taken in) */
  }
  extern "C" void overlay_toast(const char *msg, double seconds) { overlay_toast_titled(nullptr, msg, seconds); }
-@@ -922,8 +957,8 @@ static void build_toasts(float w, float hgt, double t) {
+@@ -922,8 +961,8 @@ static void build_toasts(float w, float hgt, double t) {
  }
  /* Game > Pause (not the menu): the picture stays, with this over it */
  static void build_pause_banner(float w, float hgt) {
 -	ImFont *font = ImGui::GetFont(); const float fs = ImGui::GetFontSize() * 2.0f;
 -	static const char l1[] = "PAUSED", l2[] = "Game > Resume in the menu bar (mouse to the top), or F10";
 +	ImFont *font = ImGui::GetFont(); const float fs = ImGui::GetFontSize() * (window_thor() ? 4.0f : 2.0f);
-+	const char *const l1 = window_thor() ? thorlang::tr(thorlang::PAUSED) : "PAUSED", *const l2 = window_thor() ? thorlang::tr(thorlang::RESUME) : "Game > Resume in the menu bar (mouse to the top), or F10";
++	const char *const l1 = window_thor() || window_lbp_pc() ? thorlang::tr(thorlang::PAUSED) : "PAUSED", *const l2 = window_lbp_pc() ? lbpw::T[lbpw::PC_H_MENU_A][lbp_lang()] : window_thor() ? thorlang::tr(thorlang::RESUME) : "Game > Resume in the menu bar (mouse to the top), or F10";
  	const ImVec2 s1 = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, l1), s2 = font->CalcTextSizeA(fs * 0.5f, FLT_MAX, 0.0f, l2);
  	const float pad = 12, bw = fmaxf(s1.x, s2.x) + 2 * pad, bh = s1.y + s2.y + 3 * pad;
  	const ImVec2 p0(w * 0.5f - bw * 0.5f, hgt * 0.5f - bh * 0.5f), p1(p0.x + bw, p0.y + bh);
-@@ -950,6 +985,12 @@ static void build_marks(void) {
+@@ -950,6 +989,12 @@ static void build_marks(void) {
  	if (g_rear[2] > 0) dl->AddRect(ImVec2(g_rear[0], g_rear[1]), ImVec2(g_rear[0] + g_rear[2], g_rear[1] + g_rear[3]), IM_COL32(255, 170, 60, 140), 0.0f, 2.0f);   /* (rounding 0, thickness 2: ImGui 1.92.8+ argument order -- the old (0, 0, 2.0f) put 2 in `flags`, an ImGui user-error assert) */
  	for (int i = 0; i < g_nmarks; i++) {
  		const OverlayMark &m = g_marks[i];
@@ -4514,7 +4674,7 @@ index 276150e..327ba33 100644
  		ImU32 col = m.rear ? IM_COL32(255, 170, 60, 230) : IM_COL32(80, 200, 255, 230);   /* rear orange, front blue */
  		float r = m.cursor ? 14.f : 10.f;
  		if (m.pressed) dl->AddCircleFilled(ImVec2(m.x, m.y), r, (col & 0x00ffffff) | IM_COL32(0, 0, 0, 120));
-@@ -993,14 +1034,14 @@ static void build_save_dialog(float w, float hgt) {
+@@ -993,14 +1038,14 @@ static void build_save_dialog(float w, float hgt) {
  	ImGui::SetWindowFontScale(s);
  	const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled), txt = ImGui::GetColorU32(ImGuiCol_Text);
  	if (kind == SAVEDLG_LIST) {
@@ -4531,7 +4691,7 @@ index 276150e..327ba33 100644
  		else {
  			const float lh = ImGui::GetTextLineHeight(), rowh = 3 * lh + 12 * s;
  			ImGui::BeginChild("rows", ImVec2(0, (rowh + ImGui::GetStyle().ItemSpacing.y) * (float)(v.nrows < 5 ? v.nrows : 5)));
-@@ -1019,17 +1060,17 @@ static void build_save_dialog(float w, float hgt) {
+@@ -1019,17 +1064,17 @@ static void build_save_dialog(float w, float hgt) {
  					dl->AddText(font, fs, ImVec2(p.x + rw - dw - 6 * s, p.y + 4 * s), dim, r.date);
  					if (r.sub[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 6 * s + lh), txt, r.sub);
  					if (r.detail[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 8 * s + 2 * lh), dim, r.detail);
@@ -4553,7 +4713,7 @@ index 276150e..327ba33 100644
  		ImGui::Spacing();
  		if (g_sd_armed && (keys_pressed(K_SIDE) || keys_pressed(K_UP) || keys_pressed(K_DOWN))) g_sd_sel ^= 1;
  		static const char *const names[2] = {"Yes", "No"};
-@@ -1037,15 +1078,15 @@ static void build_save_dialog(float w, float hgt) {
+@@ -1037,15 +1082,15 @@ static void build_save_dialog(float w, float hgt) {
  			if (b) ImGui::SameLine();
  			const bool sel = g_sd_sel == b;
  			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
@@ -4572,7 +4732,7 @@ index 276150e..327ba33 100644
  		if (v.percent >= 0) ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0));
  	}
  	ImGui::End();
-@@ -1084,7 +1125,7 @@ static void build_msg_dialog(float w, float hgt) {
+@@ -1084,7 +1129,7 @@ static void build_msg_dialog(float w, float hgt) {
  	ImGui::SetNextWindowBgAlpha(0.95f);
  	ImGui::Begin("##msgdlg", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
  	ImGui::SetWindowFontScale(s);
@@ -4581,7 +4741,7 @@ index 276150e..327ba33 100644
  	if (v.percent >= 0) { ImGui::Spacing(); ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0)); }
  	if (kind == 1) {
  		ImGui::Spacing();
-@@ -1101,14 +1142,14 @@ static void build_msg_dialog(float w, float hgt) {
+@@ -1101,14 +1146,14 @@ static void build_msg_dialog(float w, float hgt) {
  			const bool sel = g_md_sel == b;
  			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
  			ImGui::PushID(b);
@@ -4598,7 +4758,7 @@ index 276150e..327ba33 100644
  		                                : (v.enter_circle ? "Circle / Enter: choose" : "Cross / Enter: choose"));
  	}
  	ImGui::End();
-@@ -1149,6 +1190,28 @@ static void build_ime_dialog(float w, float hgt) {
+@@ -1149,6 +1194,28 @@ static void build_ime_dialog(float w, float hgt) {
  	const bool pad_ok = g_ime_armed && ImGui::IsKeyPressed(kok, false), cancel = g_ime_armed && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(kback, false));
  	const unsigned maxlen = v.maxlen; const int type = v.type; const bool multi = v.multiline, pass = v.password;
  	char title[520], label[16]; snprintf(title, sizeof title, "%s", v.title); snprintf(label, sizeof label, "%s", v.enter_label);
@@ -4627,7 +4787,7 @@ index 276150e..327ba33 100644
  	if (g_cdlg_demo != 2) imedlg_release();
  	ime_text_input(true);
  	const float s = w >= 1400 ? 2.0f : 1.0f;
-@@ -1169,18 +1232,71 @@ static void build_ime_dialog(float w, float hgt) {
+@@ -1169,18 +1236,71 @@ static void build_ime_dialog(float w, float hgt) {
  	ImGui::TextDisabled("%u / %u", (unsigned)cdlg_utf16_units(g_ime_buf), maxlen);
  	bool ok = (enter && !multi) || pad_ok, cancelled = cancel;
  	if (ImGui::Button(label, ImVec2(100 * s, 0))) ok = true;
@@ -4701,19 +4861,37 @@ index 276150e..327ba33 100644
  	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
  	if (g_dismiss_req) {   /* Escape: the menus close, the bar leaves, and the pointer sitting in the top zone doesn't bring it straight back */
  		g_dismiss_req = false;
-@@ -1190,9 +1306,9 @@ static void build_closed(void) {
+@@ -1190,9 +1310,11 @@ static void build_closed(void) {
  	if (g_has_window) {
  		if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
  			g_toast_checked = true;
 -			if (!settings_has("touch_intro_shown")) {   /* the player's first game: the touch card first (it says where the menu is too) */
-+			if (!settings_has("touch_intro_shown") && !window_thor()) {   /* (the Thor's app shows its own card) */   /* the player's first game: the touch card first (it says where the menu is too) */
++			if (window_lbp_pc()) {   /* LittleBigPlanet on a computer: its own menu, at Help, the first time (how to touch, tilt, shake) */
++				if (!settings_has("lbp_pc_help_shown")) { extern int g_lbp_tab_first; g_lbp_tab_first = 1; overlay_open(); }
++			} else if (!settings_has("touch_intro_shown") && !window_thor()) {   /* (the Thor's app shows its own card) */   /* the player's first game: the touch card first (it says where the menu is too) */
  				g_intro = true; settings_set_int("menu_hint_shown", 1); settings_save(); g_paused = true; apply_pause();
 -			} else if (!settings_has("menu_hint_shown")) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
 +			} else if (!settings_has("menu_hint_shown") && !window_thor()) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", window_thor() ? "Press [Select] + [Start]" : "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
  		}
  		const ImVec2 m = io.MousePos;
  		const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
-@@ -1227,7 +1343,7 @@ static void build_closed(void) {
+@@ -1200,13 +1322,13 @@ static void build_closed(void) {
+ 		const bool in_hot = inside && m.y <= HOT_PX;
+ 		if (!in_hot) { g_hot_since = -1; g_hot_block = false; }
+ 		else if (g_hot_since < 0) g_hot_since = t;
+-		if (in_hot && !g_hot_block && t - g_hot_since >= HOT_DWELL_S) { g_bar_want = true; g_bar_active_t = t; }
++		if (in_hot && !g_hot_block && t - g_hot_since >= HOT_DWELL_S && !window_lbp_pc()) { g_bar_want = true; g_bar_active_t = t; }   /* (LittleBigPlanet's menu is the whole menu there: no bar) */
+ 		const bool over_bar = inside && g_bar_vis > 0 && m.y <= bar_h * g_bar_vis + 2;
+ 		if (over_bar || popup_open || io.WantCaptureMouse || t < g_bar_pin_until) g_bar_active_t = t;
+ 		if (g_bar_want && t - g_bar_active_t > HIDE_S) g_bar_want = false;
+ 		/* the pull tab: with the pointer near the top while the bar is away, and with the hint */
+ 		const bool near_top = inside && m.y < TAB_NEAR_PX;
+-		const float tab_target = (near_top || t < g_toast_until) && g_bar_vis <= 0.01f ? 1.0f : 0.0f;
++		const float tab_target = (near_top || t < g_toast_until) && g_bar_vis <= 0.01f && !window_lbp_pc() ? 1.0f : 0.0f;
+ 		g_tab_a += (tab_target - g_tab_a) * (dt > 0.1f ? 1.0f : dt * 8.0f);
+ 		if ((tab_target == 0.0f && g_tab_a < 0.02f) || g_bar_vis > 0.01f) g_tab_a = 0;   /* (gone at once as the bar arrives: the two never overlap) */
+ 		/* the OS cursor: hidden after a few seconds still over the picture, back the moment it moves */
+@@ -1227,7 +1349,7 @@ static void build_closed(void) {
  		if (g_layout_ask && !g_layout_card && !g_intro && !g_open) { g_layout_card = true; g_open = true; apply_pause(); }   /* (the game waits for it: before the prep card) */
  		else if (ps == 1 && !g_intro && !g_open && !g_layout_card) { g_prep_card = true; g_open = true; apply_pause(); }
  		else if (ps == 2 && total > 0) build_prep_corner(w, hgt, done, total);
@@ -4722,7 +4900,7 @@ index 276150e..327ba33 100644
  	}
  	if (g_bar_vis > 0) build_bar(w);
  	if (g_tab_a > 0) build_tab(w, t);
-@@ -1538,9 +1654,10 @@ static void build_prep(void) {
+@@ -1538,9 +1660,10 @@ static void build_prep(void) {
  	else ps = gfx_gpu_shader_prep(&done, &total, &eta);
  	if (ps != 1) {   /* the builds are done (or the card was never meant): back to the game */
  		g_prep_card = false; g_open = false; g_paused = false; apply_pause();
@@ -4734,7 +4912,7 @@ index 276150e..327ba33 100644
  	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
  	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.78f));   /* (the paused game, dimmed behind it) */
  	const float cw = fminf(vp->Size.x - 2 * em, 30 * em);
-@@ -1550,7 +1667,7 @@ static void build_prep(void) {
+@@ -1550,7 +1673,7 @@ static void build_prep(void) {
  	ImGui::Begin("##prepcard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
  	ui::heading("Preparing shaders", em * 1.35f);
  	const char *game = std::getenv("RECOMP_GAME_NAME"); char body[256];
@@ -4743,7 +4921,7 @@ index 276150e..327ba33 100644
  	ImGui::TextWrapped("%s", body);
  	ImGui::Dummy(ImVec2(0, em * 0.3f));
  	char a[16], b[16], over[48]; fmt_count(a, sizeof a, done); fmt_count(b, sizeof b, total); snprintf(over, sizeof over, "%s of %s", a, b);
-@@ -1621,19 +1738,19 @@ static void build_quit(void) {
+@@ -1621,19 +1744,19 @@ static void build_quit(void) {
  	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
  	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.55f));
  	const char *game = std::getenv("RECOMP_GAME_NAME"); char title[160];
@@ -4767,7 +4945,7 @@ index 276150e..327ba33 100644
  	ImGui::PopStyleColor();
  	ImGui::End();
  	ImGui::PopStyleVar();
-@@ -1648,7 +1765,7 @@ void overlay_marks(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t w
+@@ -1648,7 +1771,7 @@ void overlay_marks(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t w
  	/* headless (the dump's HUD check): only with something to show. Windowed: every present -- the bar's
  	 * hover and timers, the cursor and the capture flag live in this frame (a frame that draws nothing is
  	 * a few microseconds of CPU and no render pass: render_frame) */
@@ -4776,6 +4954,14 @@ index 276150e..327ba33 100644
  	g_marks = marks; g_nmarks = n;
  	for (int i = 0; i < 4; i++) g_rear[i] = rear_rect ? rear_rect[i] : 0;
  	render_frame(cmd, target, w, h, dt_s, g_has_window, build_closed);
+@@ -1674,6 +1797,7 @@ void overlay_render_forced(SDL_GPUDevice *device, SDL_GPUTexture *target, uint32
+ 	g_nmarks = 0; g_rear[2] = 0; g_nosd = 0;
+ 	if (!ui || !*ui || !strncmp(ui, "menu", 4)) {
+ 		/* "menu:<tab>" opens the full menu on that page (the tab bar applies a selection on its next layout) */
++		if (ui && !strncmp(ui, "menu:lbp", 8)) g_lbp_tab_req = atoi(ui + 8);   /* (LittleBigPlanet's menu: "menu:lbp<tab>", 0 General .. 5 Help) */
+ 		if (ui && ui[4] == ':') for (int i = 0; i < TAB_N; i++) if (!strcmp(ui + 5, g_tab_names[i])) g_select_tab = i;
+ 		/* three frames, the last one drawn: a window ImGui has never seen before (every window here, this
+ 		 * context's first and only frame otherwise) renders nothing on its own first Begin/End -- auto-fit
 diff --git a/runtime/ui/overlay.h b/runtime/ui/overlay.h
 index f4cafd7..509ae64 100644
 --- a/runtime/ui/overlay.h
@@ -4817,7 +5003,7 @@ index 064594b..defbdef 100644
  	return io.Fonts->AddFontDefaultVector();
  }
 diff --git a/runtime/ui/window.c b/runtime/ui/window.c
-index 24f7e93..a260047 100644
+index 24f7e93..a2e39f1 100644
 --- a/runtime/ui/window.c
 +++ b/runtime/ui/window.c
 @@ -28,6 +28,10 @@
@@ -4831,7 +5017,7 @@ index 24f7e93..a260047 100644
  #include <SDL3/SDL.h>
  #include "gpulock.h"   /* every SDL submit/fence call below is the locked one: Homebrew SDL 3.4.16's Metal fence race, see that header */
  #include <pthread.h>
-@@ -94,6 +98,25 @@ enum { TP_FINGERS = 2, REAR_Y0 = 108, REAR_Y1 = 889 };
+@@ -94,6 +98,32 @@ enum { TP_FINGERS = 2, REAR_Y0 = 108, REAR_Y1 = 889 };
  static volatile int tp_down[TP_FINGERS], tp_port[TP_FINGERS], tp_x[TP_FINGERS], tp_y[TP_FINGERS];
  /* a touchscreen's own fingers (screen_finger): the front panel where each touches the picture, the rear with RB held as it lands */
  enum { ST_FINGERS = 6 };
@@ -4843,6 +5029,13 @@ index 24f7e93..a260047 100644
 +static volatile int ext_down[EXT_FINGERS], ext_x[EXT_FINGERS], ext_y[EXT_FINGERS];
 +static volatile int l2_rear;
 +int window_thor(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_THOR"); v = e && *e == '1'; } return v; }
++/* LittleBigPlanet on a computer (Windows, the Mac: RECOMP_LBP_MENU=1 from the published program's RUN_ENV): the Thor's ways
++ * where a computer has the same pieces -- a controller's L2 (LT) held is the rear touch (its cursor, and a click), R2 (RT)
++ * held tilts with a stick, both a shake, L1 / R1 the Vita's L and R; on the keyboard Ctrl is L2 and Shift R2 (Shift + WASD
++ * tilts); the mouse touches (left the front, right the rear: no mouse look, the game has none); the menu is the game's own
++ * (overlay.cpp's LBP menu) */
++int window_lbp_pc(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_LBP_MENU"); v = !window_thor() && e && *e == '1'; } return v; }
++static int mouse_look_on(void) { return settings_int("mouse_look", window_lbp_pc() ? 0 : 1); }
 +void window_thor_rear_finger(int id, float nx, float ny, int down) {
 +	if (id < 0 || id >= EXT_FINGERS) return;
 +	if (nx < 0) nx = 0; if (nx > 1) nx = 1; if (ny < 0) ny = 0; if (ny > 1) ny = 1;
@@ -4857,7 +5050,7 @@ index 24f7e93..a260047 100644
  static volatile int st_down[ST_FINGERS], st_port[ST_FINGERS], st_x[ST_FINGERS], st_y[ST_FINGERS]; static SDL_FingerID st_id[ST_FINGERS];
  /* A contact the game must see. It reads the panels once a frame, and a trackpad's tap-to-click (or a quick tap of a touchpad)
   * goes down and up within a few milliseconds: between two reads, it touched nothing (LittleBigPlanet at 25-30 fps took
-@@ -126,7 +149,62 @@ static int shoulders_swapped;
+@@ -126,7 +156,62 @@ static int shoulders_swapped;
  static volatile int pad_gyro;               /* the pad has a gyroscope and accelerometer streaming (motion.c) */
  void motion_feed_accel(const float s[3], uint64_t t_ns); void motion_feed_gyro(const float s[3], uint64_t t_ns);
  void motion_recenter(void); void motion_pause(void); void motion_lost(void); void motion_feed_virtual(float angle, uint64_t t_ns); int motion_use_virtual(int on, float *roll);
@@ -4894,11 +5087,11 @@ index 24f7e93..a260047 100644
 +static int thor_was;
 +/* L2 / R2 on the Thor: held when SDL says so (pad_second) or the app does (window_thor_trigger, NativActivity: SDL saw a
 + * trigger alone only with the next stick move) */
-+static volatile int thor_sdl_trig[2], thor_app_trig[2];
++static volatile int thor_sdl_trig[2], thor_app_trig[2], thor_kb_trig[2];   /* (thor_kb_trig: a computer's Ctrl / Shift, window_lbp_pc) */
 +void motion_shake(int on);   /* (motion.c) */
 +void thor_pitch(float up[3], float o); float thor_hinge(void);   /* (display.c: the top screen's lean, the game's) */
 +static void thor_trig_update(int k) {
-+	const int on = thor_sdl_trig[k] || thor_app_trig[k];
++	const int on = thor_sdl_trig[k] || thor_app_trig[k] || thor_kb_trig[k];
 +	if (k) thor_tilt = on; else l2_rear = on;
 +	motion_shake(thor_tilt && l2_rear);   /* L2 + R2: a shake, from R2's pose (level with the stick let go) */
 +}
@@ -4921,16 +5114,24 @@ index 24f7e93..a260047 100644
  static SDL_Window *win;
  
  /* ---- keyboard + mouse (settings "input_mode": auto | pad | kbm, default auto; "mouse_look" 1, "mouse_sens"
-@@ -199,7 +277,7 @@ static void kb_reload(void) {   /* the bindings from settings (at start, and whe
+@@ -199,7 +284,7 @@ static void kb_reload(void) {   /* the bindings from settings (at start, and whe
  		SDL_Keycode k = SDL_GetKeyFromName(name);
  		kb_binds[i].kc = k != SDLK_UNKNOWN ? k : SDL_GetKeyFromName(kb_binds[i].def);
  	}
 -	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", "triggers", sb, sizeof sb), "bumpers");
-+	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", window_thor() ? "bumpers" : "triggers", sb, sizeof sb), "bumpers");
++	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", window_thor() || window_lbp_pc() ? "bumpers" : "triggers", sb, sizeof sb), "bumpers");
  	char pb[32]; pb_resolve(&pbind, pb_get, pb, shoulders_swapped); pb_loaded = 1;
  }
  int window_kb_count(void) { return KB_N; }
-@@ -353,6 +431,17 @@ static void present_rect(float ww, float wh, float sw, float sh,
+@@ -306,6 +391,7 @@ void window_set_aspect(int mode) {
+ int window_get_fullscreen(void) { return win && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; }
+ void window_set_fullscreen(int on) {
+ 	if (win) SDL_SetWindowFullscreen(win, on != 0);
++	fprintf(stderr, "window: full screen %s\n", on ? "on" : "off");
+ 	settings_set_int("fullscreen", on != 0); settings_save();
+ }
+ /* ---- wider aspect ratios (settings "aspect_ratio": native | 21:9 | 32:9 | window): the factor k the game's
+@@ -353,6 +439,17 @@ static void present_rect(float ww, float wh, float sw, float sh,
  	}
  	}
  }
@@ -4948,7 +5149,7 @@ index 24f7e93..a260047 100644
  /* the mouse (window points) as a front-panel position, through present_rect's own picture (fit,
   * stretch or filled and cropped). Outside the visible picture: 0, unless clamping a drag to its
   * edge. present_rect's source rect is in 960x544 "screen" points; the touch panel is exactly double
-@@ -402,12 +491,13 @@ void window_controls_row(int i, const char **action, const char **key, const cha
+@@ -402,12 +499,13 @@ void window_controls_row(int i, const char **action, const char **key, const cha
  	*action = ctrl_rows[i][0]; *key = ctrl_rows[i][1]; *pad = ctrl_rows[i][2];
  	if (!pb_loaded) kb_reload();
  	#define LAB(a) (pad_labeller ? pad_labeller(pbind.in[a]) : pb_input_name(pbind.in[a]))
@@ -4964,7 +5165,7 @@ index 24f7e93..a260047 100644
  	else if (i == 4) { snprintf(buf[i], sizeof buf[i], "%s / %s / %s / %s", LAB(PBA_L2), LAB(PBA_R2), LAB(PBA_L3), LAB(PBA_R3)); *pad = buf[i]; }
  	#undef LAB
  }
-@@ -460,6 +550,7 @@ int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max) {
+@@ -460,6 +558,7 @@ int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max) {
  	if (port == 0 && twist_down) { ADD(5, twist_x[0], twist_y[0]); ADD(6, twist_x[1], twist_y[1]); }   /* (a twist's two fingers: keys 5, 6) */
  	for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i] && tp_port[i] == port) { ADD(10 + i, tp_x[i], tp_y[i]); if (hold_due(&hold_tp[i])) tp_down[i] = 0; }
  	for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i] == port) { ADD(20 + i, st_x[i], st_y[i]); if (hold_due(&hold_st[i])) st_down[i] = 0; }   /* (a touchscreen's fingers: keys 20+) */
@@ -4972,7 +5173,74 @@ index 24f7e93..a260047 100644
  	#undef ADD
  	if (n && port >= 0 && port < 2) last_touch_key[port] = keys[0];
  	return n;
-@@ -511,7 +602,7 @@ static void screen_finger(const SDL_Event *e) {
+@@ -501,6 +600,66 @@ static void finger_script(void) {
+ 		p = strchr(p, ';'); if (p) p++;
+ 	}
+ }
++/* RECOMP_INPUT_SCRIPT="frame:kd|ku:KeyName;frame:md|mu:left|right:x,y;frame:mm:x,y;..." (x, y 0-1 across the window): keys
++ * and mouse buttons pushed into SDL's queue at those frames (a keyboard-and-mouse test without hands); RECOMP_INPUT_LOG=1
++ * logs what the game is given each time it changes (buttons, sticks, the touches, L2's rear touch, R2's tilt) */
++static void input_script(void) {
++	static const char *p = (const char *)1; if (p == (const char *)1) p = getenv("RECOMP_INPUT_SCRIPT");
++	extern uint64_t display_frames(void);
++	while (p && *p) {
++		unsigned long long f; char kind[4], arg[32]; float x = 0.5f, y = 0.5f;
++		const int n = sscanf(p, "%llu:%3[a-z]:%31[^:;]:%f,%f", &f, kind, arg, &x, &y);
++		if (n < 3) { p = 0; break; }
++		if (display_frames() < f) break;
++		int w = 0, h = 0; SDL_GetWindowSize(win, &w, &h);
++		SDL_Event ev; SDL_zero(ev);
++		static SDL_Joystick *vj;   /* "pd|pu:button" / "pa:axis:value" (SDL's gamepad names: leftshoulder, lefttrigger, leftx, a, ...): a virtual controller's */
++		if (kind[0] == 'p') {
++			if (!vj) {
++				SDL_VirtualJoystickDesc d; SDL_INIT_INTERFACE(&d); d.type = SDL_JOYSTICK_TYPE_GAMEPAD; d.naxes = SDL_GAMEPAD_AXIS_COUNT; d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT; d.name = "Script pad";
++				const SDL_JoystickID id = SDL_AttachVirtualJoystick(&d); vj = id ? SDL_OpenJoystick(id) : NULL;
++				fprintf(stderr, "    input script: virtual pad %s\n", vj ? "attached" : SDL_GetError());
++			}
++			if (vj && kind[1] == 'a') SDL_SetJoystickVirtualAxis(vj, SDL_GetGamepadAxisFromString(arg), (Sint16)x);
++			else if (vj) SDL_SetJoystickVirtualButton(vj, SDL_GetGamepadButtonFromString(arg), kind[1] == 'd');
++			fprintf(stderr, "    input script: frame %llu: %s %s %.0f\n", (unsigned long long)display_frames(), kind, arg, x);
++			p = strchr(p, ';'); if (p) p++;
++			continue;
++		}
++		if (!strcmp(kind, "ac")) {   /* the LittleBigPlanet menu's buttons (lbp_menu.inc: lbp_test_action) */
++			const char *e = strchr(strchr(p, ':') + 1, ':') + 1; char act[600]; size_t k = strcspn(e, ";"); if (k >= sizeof act) k = sizeof act - 1;
++			memcpy(act, e, k); act[k] = 0;
++			fprintf(stderr, "    input script: frame %llu: action %s\n", (unsigned long long)display_frames(), act);
++			extern void lbp_test_action(const char *); lbp_test_action(act);
++			p = strchr(p, ';'); if (p) p++;
++			continue;
++		}
++		if (kind[0] == 'k') {
++			ev.type = kind[1] == 'd' ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP; ev.key.down = kind[1] == 'd';
++			ev.key.windowID = SDL_GetWindowID(win); ev.key.key = SDL_GetKeyFromName(arg); ev.key.scancode = SDL_GetScancodeFromKey(ev.key.key, NULL);
++			const SDL_Keymod m = SDL_GetModState();
++			const SDL_Keymod bit = ev.key.key == SDLK_LCTRL ? SDL_KMOD_LCTRL : ev.key.key == SDLK_LSHIFT ? SDL_KMOD_LSHIFT : ev.key.key == SDLK_LALT ? SDL_KMOD_LALT : 0;
++			SDL_SetModState(ev.key.down ? (m | bit) : (m & ~bit)); ev.key.mod = SDL_GetModState();
++		} else if (!strcmp(kind, "mm")) {
++			sscanf(arg, "%f,%f", &x, &y);
++			ev.type = SDL_EVENT_MOUSE_MOTION; ev.motion.windowID = SDL_GetWindowID(win); ev.motion.x = x * w; ev.motion.y = y * h;
++		} else {
++			ev.type = kind[1] == 'd' ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP; ev.button.down = kind[1] == 'd';
++			ev.button.windowID = SDL_GetWindowID(win); ev.button.button = !strcmp(arg, "right") ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT; ev.button.clicks = 1;
++			ev.button.x = x * w; ev.button.y = y * h;
++		}
++		SDL_PushEvent(&ev);
++		fprintf(stderr, "    input script: frame %llu: %s %s %.3f,%.3f\n", (unsigned long long)display_frames(), kind, arg, x, y);
++		p = strchr(p, ';'); if (p) p++;
++	}
++	static int lg = -1; if (lg < 0) lg = getenv("RECOMP_INPUT_LOG") != 0;
++	if (!lg) return;
++	static char last[200];
++	char now[200];
++	snprintf(now, sizeof now, "buttons %08x sticks %3u %3u %3u %3u touch %d %d,%d rear %d %d,%d l2_rear %d tilt %d tray %.2f %.2f cursor %d %d",
++	         (unsigned)buttons, sticks[0], sticks[1], sticks[2], sticks[3], touch_down, touch_x, touch_y, mouse_rear_down, mouse_rear_x, mouse_rear_y, l2_rear, thor_tilt, thor_xy[0], thor_xy[1], cur_mode, cur_down);
++	if (strcmp(now, last)) { strcpy(last, now); fprintf(stderr, "    input: frame %llu: %s\n", (unsigned long long)display_frames(), now); }
++}
+ static void screen_finger(const SDL_Event *e) {
+ 	if (!touch_any() && e->tfinger.touchID != SCRIPT_TOUCH_ID && SDL_GetTouchDeviceType(e->tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) return;
+ 	int w = 0, h = 0; SDL_GetWindowSize(win, &w, &h);
+@@ -511,7 +670,7 @@ static void screen_finger(const SDL_Event *e) {
  	int tx, ty;
  	if (k < 0) {   /* a new finger (a motion of one that landed on the bars is ignored) */
  		if (e->type != SDL_EVENT_FINGER_DOWN || free_k < 0 || !mouse_to_touch(mx, my, 0, &tx, &ty)) return;
@@ -4981,7 +5249,7 @@ index 24f7e93..a260047 100644
  	} else if (!mouse_to_touch(mx, my, 1, &tx, &ty)) return;
  	st_x[k] = tx; st_y[k] = st_port[k] ? clampi(ty, REAR_Y0, REAR_Y1) : ty;
  	st_down[k] = 1;
-@@ -523,31 +614,222 @@ static SDL_GPUDevice *gpu;
+@@ -523,31 +682,222 @@ static SDL_GPUDevice *gpu;
  void *window_gpu_device(void) { return gpu; }   /* for a future gfx_gpu.c */
  void *window_handle(void) { return win; }
  
@@ -5207,7 +5475,7 @@ index 24f7e93..a260047 100644
  	SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, 0, 0);
  	if (!s) return 0;
  	SDL_ResumeAudioStreamDevice(s);
-@@ -557,15 +839,15 @@ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
+@@ -557,15 +907,15 @@ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
  /* the port was released (sceAudioOutReleasePort): what it still held is dropped, and its stream waits for the next open */
  void audio_close(int dev) {
  	if (dev < 1 || dev > nstreams) return;
@@ -5226,7 +5494,7 @@ index 24f7e93..a260047 100644
  	return q > 0 ? q : 0;
  }
  /* ---- automatic A/V sync: the audio held back so that sound and picture of one moment of game time come
-@@ -593,12 +875,15 @@ static int av_auto_delay(int port) {
+@@ -593,12 +943,15 @@ static int av_auto_delay(int port) {
  void audio_output(int dev, const void *buf, uint32_t bytes) {
  	if (dev < 1 || dev > nstreams || sfree[dev - 1]) return;
  	SDL_AudioStream *s = streams[dev - 1];
@@ -5243,7 +5511,7 @@ index 24f7e93..a260047 100644
  		/* and the game's audio thread waits the pause out with the rest of the game. Returned to at once, it ran its
  		 * sound system flat out for as long as the menu stayed open -- every voice and stream played on to its end
  		 * unheard (Killzone: three times real time over a session with menu visits; after them its streamed ambience
-@@ -612,13 +897,13 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
+@@ -612,13 +965,13 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
  	 * one arrives was about to run (or just ran) dry -- the best this path can tell about an
  	 * underrun without deeper SDL hooks, counted cumulatively across the run */
  	static uint32_t underruns;
@@ -5259,7 +5527,7 @@ index 24f7e93..a260047 100644
  	/* the audio delay: av_auto_delay's measured A/V sync (plus settings.ini's "audio_sync_trim_ms" fine-tune),
  	 * that much audio held in the port's queue beyond the pacing depth, so everything the game hands over
  	 * reaches the speakers that much later while the game's own timing (the buffers it has handed over)
-@@ -628,21 +913,44 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
+@@ -628,21 +981,44 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
  	 * lips it was set to hide was NGS reporting a stereo voice's samples at half the hardware's count --
  	 * ngs.c h_voice_state -- and a fixed number went stale with every fix.) */
  	int extra = 0;
@@ -5311,7 +5579,7 @@ index 24f7e93..a260047 100644
  		metrics_set_audio(ms, (uint32_t)nstreams, underruns);
  	}
  	/* pacing: the call returns once at most `depth` buffers wait behind the one playing -- the Vita's
-@@ -652,9 +960,50 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
+@@ -652,9 +1028,50 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
  	 * a slow machine crackles. The pacing sleep gives the guest thread's run slot up (RECOMP_SCHED). */
  	static int depth = -1;
  	if (depth < 0) { depth = getenv("RECOMP_AUDIO_QUEUE") ? atoi(getenv("RECOMP_AUDIO_QUEUE")) : settings_int("audio_buffers", 1); if (depth < 1) depth = 1; if (depth > 4) depth = 4; }
@@ -5364,7 +5632,7 @@ index 24f7e93..a260047 100644
  		if (b) sched_block_end();
  	}
  }
-@@ -669,13 +1018,14 @@ extern void gfx_gpu_frame_gen_vectors(int on);
+@@ -669,13 +1086,14 @@ extern void gfx_gpu_frame_gen_vectors(int on);
  /* mv, mw x mh: the game's motion for src when it is fresh (the renderer's motion pass, window_frame_vectors), or 0 */
  static SDL_GPUTexture *frame_gen(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, uint32_t w, uint32_t h, uint32_t levels, int fresh, SDL_GPUTexture *mv, uint32_t mw, uint32_t mh) {
  	static int on, since, gaps[8], ngap, phase, n = 1;
@@ -5380,7 +5648,7 @@ index 24f7e93..a260047 100644
  		gaps[ngap++ % 8] = since; since = 0;
  		int k = ngap < 8 ? ngap : 8, s[8];
  		memcpy(s, gaps, sizeof s);
-@@ -688,8 +1038,8 @@ static SDL_GPUTexture *frame_gen(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src,
+@@ -688,8 +1106,8 @@ static SDL_GPUTexture *frame_gen(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src,
  	fg_late = n >= 2 ? n - 1 : 0;
  	if (now_us() - t_log > 1000000) {   /* each second: the frames shown, for the fps counters (metrics.c), and RECOMP_FRAME_GEN_LOG=1's cadence */
  		metrics_set_frame_gen(made ? frames + made : 0);
@@ -5391,7 +5659,7 @@ index 24f7e93..a260047 100644
  	}
  	if (n < 2 || phase >= n - 1) return src;
  	SDL_GPUTexture *g = fg_make(gpu, cmd, (float)(phase + 1) / (float)n);
-@@ -943,7 +1293,8 @@ void window_input(uint32_t *b, uint8_t s[4]) {
+@@ -943,7 +1361,8 @@ void window_input(uint32_t *b, uint8_t s[4]) {
  	if (cur_mode && !touchpad_active()) s[0] = s[1] = s[2] = s[3] = 128;
  	if (gesture_wanted()) s[2] = s[3] = 128;   /* a gesture window: the right stick flicks a swipe (window_touch_gesture_hint) */
  	if (twist_wanted() && !kbm_on) s[0] = s[1] = s[2] = s[3] = 128;   /* a twist: the sticks are its fingers (window_touch_twist_hint) */
@@ -5401,15 +5669,21 @@ index 24f7e93..a260047 100644
  }
  /* a PS TV's pad (display.c: the "2" reads of port 1): the handheld's L and R are its L1 and R1, as a PS TV gives them to a
   * game that never asks; the other shoulder pair is its L2 and R2, and the stick clicks are there */
-@@ -984,6 +1335,7 @@ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
+@@ -984,7 +1403,12 @@ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
  }
  static void pad_second(SDL_Gamepad *pad, int k, int dn) {
  	if (display_pstv_active()) { const uint32_t bit = k ? PAD_R2 : PAD_L2; if (dn) buttons |= bit; else buttons &= ~bit; return; }
+-	if (k) rb_held = dn; else lb_held = dn;
 +	if (window_thor()) { thor_sdl_trig[k] = dn; thor_trig_update(k); return; }   /* (L2: see window_thor_rear_finger; R2: the tilt -- its touch cursor of no use beside the lower screen) */
- 	if (k) rb_held = dn; else lb_held = dn;
++	if (window_lbp_pc()) {   /* L2 the rear touch (its cursor, and the mouse's left button while held), R2 the tilt, both a shake */
++		thor_sdl_trig[k] = dn; thor_trig_update(k);
++		if (k) return;
++		rb_held = dn;
++	} else if (k) rb_held = dn; else lb_held = dn;
  	int m = rb_held ? 2 : lb_held ? 1 : 0;
  	if (m != cur_mode) { cur_cross = cur_trig[0] = cur_trig[1] = 0; cur2_on = 0; cur_used_l = cur_used_r = 0; }   /* a cursor touch (and the split) ends with its mode */
-@@ -1106,7 +1458,8 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 	if (m && !cur_mode && pad && pad_input_down(pad, pbind.in[PBA_CROSS])) { cur_cross = 1; buttons &= ~CROSS; }   /* Cross already held: it's the touch now, not Cross */
+@@ -1106,7 +1530,8 @@ void window_run(void *(*fn)(void *), void *arg) {
  	/* the overlay's own settings (its Display page), read once here the same way render_scale_init
  	 * (gfx_gpu.c) reads "render_scale": the environment doesn't override these two, there being no
  	 * scripted test that cares what the window looks like */
@@ -5419,7 +5693,16 @@ index 24f7e93..a260047 100644
  	  aspect_mode = !strcmp(b, "stretch") ? ASPECT_STRETCH : !strcmp(b, "fill") ? ASPECT_FILL : ASPECT_FIT; }   /* window_set_aspect also saves: read it in directly instead, nothing changed yet */
  	if (settings_int("fullscreen", 0)) SDL_SetWindowFullscreen(win, true);
  	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
-@@ -1144,7 +1497,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1120,7 +1545,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 	pthread_create(&t, &at, game_main, &g);
+ 	for (;;) {
+ 		SDL_Event e;
+-		finger_script();
++		finger_script(); input_script();
+ 		while (SDL_PollEvent(&e)) {
+ 			/* _exit, not SDL_Quit()+exit(): the game thread is still running and may be mid-call
+ 			 * into SDL (audio_output, window_present) or guest code; tearing down SDL subsystems
+@@ -1144,7 +1569,7 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) { pad_back = 0; pad_combo_latch = 0; }
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) pad_start = 1;
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) { pad_start = 0; pad_combo_latch = 0; }
@@ -5428,7 +5711,24 @@ index 24f7e93..a260047 100644
  			/* exclusive while open: the menu gets every key/mouse/gamepad event instead of the game
  			 * (which is paused anyway -- display.c) */
  			if (overlay_is_open()) { overlay_process_event(&e); continue; }
-@@ -1203,13 +1556,20 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1181,10 +1606,16 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F9) {   /* a VERIFY build's hand-held count window (verify.c sets window_f9) */
+ 				if (window_f9) window_f9(); else fprintf(stderr, "F9: count windows need the verify build (vitarecomp build <title> verify)\n");
+ 			}
++			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.key == SDLK_F11 || ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT)))) { window_set_fullscreen(!window_get_fullscreen()); continue; }   /* full screen, either way */
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F8) raw_look_toggle();   /* the experimental raw mouse look (hooks.c) */
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F4) { extern void gfx_gpu_fsr_toggle(void); gfx_gpu_fsr_toggle(); }   /* FSR 3.1 anti-aliasing off and on, live (RECOMP_FSR: gfx_gpu.c) */
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F7) { extern void camera_light_toggle(void); camera_light_toggle(); }   /* the rear camera's lamp (camera.c: Uncharted's hold-it-to-the-light puzzles) */
+ 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F2) { extern void gfx_gpu_render_scale_cycle(void); gfx_gpu_render_scale_cycle(); }   /* the GPU backend's internal resolution, 1x -> 2x -> ... -> 6x, from the next frame */
++			if (window_lbp_pc() && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && !e.key.repeat &&   /* Ctrl: L2 (rear touch), Shift: R2 (tilt) */
++			    (e.key.key == SDLK_LCTRL || e.key.key == SDLK_RCTRL || e.key.key == SDLK_LSHIFT || e.key.key == SDLK_RSHIFT)) {
++				const int k = e.key.key == SDLK_LSHIFT || e.key.key == SDLK_RSHIFT, dn = e.type == SDL_EVENT_KEY_DOWN && !overlay_is_open();
++				if (thor_kb_trig[k] != dn) { thor_kb_trig[k] = dn; thor_trig_update(k); }
++			}
+ 			if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_KEY_UP) {   /* the bound keys (kb_binds) */
+ 				int i = kb_find(e.key.key), dn = e.type == SDL_EVENT_KEY_DOWN;
+ 				if (i >= 0) {
+@@ -1203,13 +1634,20 @@ void window_run(void *(*fn)(void *), void *arg) {
  			}
  			if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = 0; __atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost(); gamepad_touch_release(); buttons = 0; for (int i = 0; i < 4; i++) { sticks[i] = 128; pad_raw[i] = 0; } }
  			if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
@@ -5450,16 +5750,39 @@ index 24f7e93..a260047 100644
  			if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
  				/* a trigger is pressed past ~37%, released under ~24% (no chatter at the edge) */
  				const int k = e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, was = ptrig[k];
-@@ -1293,7 +1653,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1233,7 +1671,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			/* the mouse moved for real over the picture while the pad had the input (auto mode): back to keyboard +
+ 			 * mouse, so the capture returns at once -- it used to wait for a key, the pointer loose and stopping at
+ 			 * the window's edges after any touch of the pad (Alt still frees it; a nudge under a few points doesn't count) */
+-			if (!rel_on && e.type == SDL_EVENT_MOUSE_MOTION && !overlay_mouse_captured() && settings_int("mouse_look", 1) &&
++			if (!rel_on && e.type == SDL_EVENT_MOUSE_MOTION && !overlay_mouse_captured() && mouse_look_on() &&
+ 			    fabsf(e.motion.xrel) + fabsf(e.motion.yrel) > 3.0f && !(SDL_GetModState() & SDL_KMOD_ALT)) { kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the mouse, not captured"); }
+ 			if (rel_on && (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)) {   /* captured: the look, and R / L */
+ 				if (e.type == SDL_EVENT_MOUSE_MOTION && now_us() - rel_since_us < 60000) continue;
+@@ -1273,6 +1711,10 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 				continue;
+ 			}
+ 			int tx, ty;
++			static int lmb_rear;   /* (window_lbp_pc: the left button pressed with L2 / Ctrl held is a rear touch, till it lifts) */
++			if (window_lbp_pc() && e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && l2_rear && mouse_to_touch(e.button.x, e.button.y, 0, &tx, &ty)) { lmb_rear = 1; mouse_rear_x = tx; mouse_rear_y = clampi(ty, REAR_Y0, REAR_Y1); mouse_rear_down = 1; hold_down(&hold_mouse[1]); continue; }
++			if (lmb_rear && e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) { lmb_rear = 0; if (hold_release(&hold_mouse[1])) mouse_rear_down = 0; continue; }
++			if (lmb_rear && e.type == SDL_EVENT_MOUSE_MOTION && mouse_rear_down && mouse_to_touch(e.motion.x, e.motion.y, 1, &tx, &ty)) { mouse_rear_x = tx; mouse_rear_y = clampi(ty, REAR_Y0, REAR_Y1); continue; }
+ 			if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && mouse_to_touch(e.button.x, e.button.y, 0, &tx, &ty)) { touch_x = tx; touch_y = ty; touch_down = 1; hold_down(&hold_mouse[0]); }   /* (a click on the bars touches nothing) */
+ 			if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT && hold_release(&hold_mouse[0])) touch_down = 0;
+ 			if (e.type == SDL_EVENT_MOUSE_MOTION && touch_down && mouse_to_touch(e.motion.x, e.motion.y, 1, &tx, &ty)) { touch_x = tx; touch_y = ty; }
+@@ -1293,9 +1735,9 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (on && pstv) { kbm_used(); on = 0; }
  			static int said;
  			if (on != kbm_on) { extern uint64_t display_frames(void); fprintf(stderr, "    input: %s (%s%s, frame %llu)\n", on ? "keyboard and mouse" : "the controller", strcmp(mode, "auto") ? "Play with: " : "", strcmp(mode, "auto") ? mode : kbm_why[0] ? kbm_why : "start", (unsigned long long)display_frames()); }
 -			if (on && !kbm_on && !said) { said = 1; overlay_toast_titled("Keyboard & mouse", "The mouse looks and aims -- hold [Alt] for the cursor\nControls: [F10]", 6.0); }
 +			if (on && !kbm_on && !said && !window_thor()) { said = 1; overlay_toast_titled("Keyboard & mouse", "The mouse looks and aims -- hold [Alt] for the cursor\nControls: [F10]", 6.0); }
  			kbm_on = on;
- 			int want = (on || (window_raw_look() && !pstv)) && settings_int("mouse_look", 1) && !overlay_is_open() && !overlay_dialog_active() && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
+-			int want = (on || (window_raw_look() && !pstv)) && settings_int("mouse_look", 1) && !overlay_is_open() && !overlay_dialog_active() && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
++			int want = (on || (window_raw_look() && !pstv)) && mouse_look_on() && !overlay_is_open() && !overlay_dialog_active() && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
  			/* SDL's own state, not just ours: the system can drop the capture behind our back (a focus change as
-@@ -1345,14 +1705,93 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			 * the window opens, say) and rel_on then claimed a capture that wasn't there -- the pointer showed,
+ 			 * left the window and stopped tracking at its edge. Re-applied whenever the two disagree. */
+@@ -1345,14 +1787,93 @@ void window_run(void *(*fn)(void *), void *arg) {
  				/* keyboard + mouse, or a pad without a gyro: the virtual pad; a pad with one in hand: its gyro. A change
  				 * mid-section glides (motion.c) and the virtual tilt carries on from the angle the game was reading. */
  				float roll;
@@ -5558,7 +5881,7 @@ index 24f7e93..a260047 100644
  			}
  			if (on && !overlay_is_open()) {
  				int x = kb_binds[KB_MOVE_RIGHT].held - kb_binds[KB_MOVE_LEFT].held, y = kb_binds[KB_MOVE_DOWN].held - kb_binds[KB_MOVE_UP].held;
-@@ -1424,10 +1863,11 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1424,10 +1945,11 @@ void window_run(void *(*fn)(void *), void *arg) {
  			} else twist_pad = 0;
  			twist_down = twist_pad || twist_drag;
  			static int was, shown;   /* the prompt, the first few valves of a session */
@@ -5571,7 +5894,7 @@ index 24f7e93..a260047 100644
  		{	/* "Compiling shaders": the game waiting on shader or pipeline builds -- one wait past 300 ms, or over 150 ms of the
  			 * last half second in waits (a level's first load: hundreds of ~50 ms ones) -- or a big batch building in the
  			 * background for over a second: a badge instead of an unexplained freeze or pop-in */
-@@ -1628,19 +2068,33 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1628,19 +2150,33 @@ void window_run(void *(*fn)(void *), void *arg) {
  			overlay_frame(cmd, swap, ww, wh, dt);
  			/* the gamepad-touch markers: the bumper cursor, the touchpad's fingers, a right-button rear
  			 * touch; the rear panel's rows outlined while rear touch is in play */
