@@ -443,7 +443,7 @@ index aa2039a..1634782 100644
      r = subprocess.run(link)
      if r.returncode: return r.returncode
 diff --git a/runtime/core/apputil.c b/runtime/core/apputil.c
-index 2d855c3..34a2b36 100644
+index 2d855c3..8238979 100644
 --- a/runtime/core/apputil.c
 +++ b/runtime/core/apputil.c
 @@ -54,9 +54,21 @@ static void h_net_dlg_result(Cpu *c) {
@@ -468,7 +468,17 @@ index 2d855c3..34a2b36 100644
  	RET(0);
  }
  static void h_is_game(Cpu *c) { RET(1); }
-@@ -703,6 +715,85 @@ void imedlg_answer(int seq, int ok, const char *text) {
+@@ -161,7 +173,8 @@ static void h_save_data_remove(Cpu *c) {   /* (slot, SceAppUtilSaveDataRemoveIte
+ 	for (uint32_t i = 0; i < A2; i++) {
+ 		char hp[1024]; snprintf(hp, sizeof hp, "%s/savedata0/%s", fs_root(), (char *)G(RD32(A1 + 0x2c * i)));
+ 		for (char *q = hp + strlen(fs_root()); *q; q++) if (*q == '\\') *q = '/';
+-		unlink(hp);
++		const int gone = unlink(hp) == 0;
++		fprintf(stderr, "    save: removed %s%s\n", (char *)G(RD32(A1 + 0x2c * i)), gone ? "" : " (it wasn't there)");
+ 	}
+ 	RET(0);
+ }
+@@ -703,6 +716,85 @@ void imedlg_answer(int seq, int ok, const char *text) {
  	if (ime.open && seq == ime.seq && ime.status == ST_RUNNING) { if (ok) ime_ok(text); else ime_finish(1, 1, "cancelled"); }
  	pthread_mutex_unlock(&ime_mu);
  }
@@ -554,7 +564,7 @@ index 2d855c3..34a2b36 100644
  int cdlg_active(void) {
  	pthread_mutex_lock(&md_mu); const int m = md.open && md.status == ST_RUNNING && md.nbtn; pthread_mutex_unlock(&md_mu);
  	pthread_mutex_lock(&ime_mu); const int i = ime.open && ime.status == ST_RUNNING; pthread_mutex_unlock(&ime_mu);
-@@ -850,6 +941,8 @@ const HleEntry hle_apputil[] = {
+@@ -850,6 +942,8 @@ const HleEntry hle_apputil[] = {
  	{"sceMsgDialogProgressBarInc", h_msg_bar_inc}, {"sceMsgDialogProgressBarSetValue", h_msg_bar_set}, {"sceMsgDialogProgressBarSetMsg", h_msg_bar_msg},
  	{"sceImeDialogInit", h_ime_init}, {"sceImeDialogGetStatus", h_ime_status}, {"sceImeDialogGetResult", h_ime_result},
  	{"sceImeDialogTerm", h_ime_term}, {"sceImeDialogAbort", h_ime_abort},
@@ -588,8 +598,20 @@ index 556a69c..39e985e 100644
  int display_frame_rate_60(void);
  float display_frame_dt(void);
  int window_mouse_delta(float *dx, float *dy); float window_mouse_sens(void); int window_mouse_invert(void); int window_raw_look(void);   /* the mouse look (window.c) */
+diff --git a/runtime/core/kernel.c b/runtime/core/kernel.c
+index 3c64695..30936b1 100644
+--- a/runtime/core/kernel.c
++++ b/runtime/core/kernel.c
+@@ -522,6 +522,7 @@ static void *thread_main(void *p) {
+ #endif
+ 		if (waitstats_on()) waitstats_name(t->name);
+ 	}
++	plat_prefer_fast_cores();
+ 	recomp_runfast();   /* FPCR is per host thread */
+ 	cur_tid = t->uid; cur_thread = t;
+ 	extern uint32_t tls_block(void);
 diff --git a/runtime/core/main.c b/runtime/core/main.c
-index 07b1817..8216ed1 100644
+index 07b1817..5316533 100644
 --- a/runtime/core/main.c
 +++ b/runtime/core/main.c
 @@ -28,6 +28,9 @@
@@ -632,7 +654,15 @@ index 07b1817..8216ed1 100644
  	}
  	return h;
  }
-@@ -865,6 +875,9 @@ static void builtin_env(void) {
+@@ -782,6 +792,7 @@ uint32_t tls_block(void) {
+ static uint32_t game_entry;
+ static void *game(void *arg) {
+ 	(void)arg;
++	plat_prefer_fast_cores();   /* (the guest main thread: kernel.c does it for the others) */
+ 	recomp_runfast();   /* FPCR is per host thread */
+ 	recomp_tpidruro = tls_block();
+ 	kernel_sched_init();   /* RECOMP_SCHED=vita: the main thread takes the first run slot */
+@@ -865,6 +876,9 @@ static void builtin_env(void) {
  }
  int main(int argc, char **argv) {
  	builtin_env();
@@ -642,7 +672,7 @@ index 07b1817..8216ed1 100644
  #ifdef __linux__
  	/* RECOMP_DEBUGGABLE=1: let any process attach a debugger (Yama ptrace_scope 1 only allows the
  	 * parent): `gdb -p` / `eu-stack -p` thread dumps of a stalled run without root */
-@@ -908,6 +921,17 @@ int main(int argc, char **argv) {
+@@ -908,6 +922,17 @@ int main(int argc, char **argv) {
  		char list[4096]; snprintf(list, sizeof list, "%s", getenv("RECOMP_MODULES"));
  		for (char *p = strtok(list, ","); p; p = strtok(0, ",")) load_image(p);
  	}
@@ -1467,7 +1497,7 @@ index 8226b9c..17610b0 100644
  /* present: a readback the GPU has not finished and that present would wait for (gfx_gpu.c readbacks_complete_at_present:
   * RECOMP_GPU_READBACK_AGE presents old) is waited for BEFORE the lock is taken, so the render thread keeps recording the
 diff --git a/runtime/gfx/gfx_gpu.c b/runtime/gfx/gfx_gpu.c
-index 6d364ff..e019dac 100644
+index 6d364ff..9dbc845 100644
 --- a/runtime/gfx/gfx_gpu.c
 +++ b/runtime/gfx/gfx_gpu.c
 @@ -370,6 +370,10 @@ void *gfx_gpu_create_device(void) {
@@ -1611,7 +1641,40 @@ index 6d364ff..e019dac 100644
  		if (j->pj.vse && j->pj.vse->low) { j->pj.vse->low = 0; bq_promote_locked(j->pj.vse, 0); }
  		if (j->pj.fse && j->pj.fse->low) { j->pj.fse->low = 0; bq_promote_locked(j->pj.fse, 0); }
  		return;
-@@ -1825,7 +1906,8 @@ static int fetch_blit(void) {
+@@ -1287,6 +1368,13 @@ static void tring_end(SDL_GPUCommandBuffer *cmd, uint32_t lo, uint32_t hi) {   /
+ static void upload_texture(TexEntry *e, const GfxTexture *t) {
+ 	int cube = ((t->u_mode >> 4) & 3) == 3, levels = cube ? gfx_texture_cube_levels(t) : gfx_texture_levels(t), layers = cube ? 6 : 1;
+ 	const int had_mips = e->levels > 1;
++	/* the same address, format and size with another mip count (LBP's create mode redraws its level photo there with
++	 * 1 level, then a full chain): the GPU texture made for the old count has no subresource for the new levels, and
++	 * SDL's Vulkan upload into one read a null texture (the moon crashes, 2026-12-15) -- a new texture for the new count */
++	if (e->tex && e->levels != levels) {
++		batch_retire(e->tex, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->tex); e->tex = 0; e->bc = 0;
++		tex_release_samplers(e);
++	}
+ 	e->chash = hash_bytes(G(t->data), e->span); e->levels = levels;   /* what the GPU texture holds (~10 us for 256 KB) */
+ 	int wide = tex_wide(t->format); uint32_t bpp = wide ? 16 : 4;
+ 	batch_retire(e->tex, "texture re-upload");   /* its own command buffer runs before the pending draws that sampled the old content */
+@@ -1373,7 +1461,8 @@ decode:
+ 		SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
+ 		if (!xb || nxb >= 6 * 16) break;
+ 		xbs[nxb++] = xb;
+-		void *map = SDL_MapGPUTransferBuffer(gpu(), xb, false); memcpy(map, rgba, (size_t)bpp * lv.width * lv.height); SDL_UnmapGPUTransferBuffer(gpu(), xb);
++		void *map = SDL_MapGPUTransferBuffer(gpu(), xb, false); if (!map) break;
++		memcpy(map, rgba, (size_t)bpp * lv.width * lv.height); SDL_UnmapGPUTransferBuffer(gpu(), xb);
+ 		t_up_xfer += us_now() - tx0;
+ 		SDL_GPUTextureTransferInfo src = { .transfer_buffer = xb, .pixels_per_row = lv.width, .rows_per_layer = lv.height };
+ 		SDL_GPUTextureRegion dst = { .texture = e->tex, .mip_level = (Uint32)l, .layer = (Uint32)f, .w = lv.width, .h = lv.height, .d = 1 };
+@@ -1541,7 +1630,7 @@ static TexEntry *get_texture(const GfxTexture *t) {
+ 			}
+ 			tex_bytes -= e->bytes;
+ 			batch_retire(e->tex, "texture released");   /* its samplers go too: they are only bound with it */
+-			if (e->tex) SDL_ReleaseGPUTexture(gpu(), e->tex);
++			if (e->tex) { batch_retire(e->tex, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->tex); }
+ 			for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (e->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), e->samp[a][b][c][d]);
+ 			free(e->ph);
+ 		}
+@@ -1825,7 +1914,8 @@ static int fetch_blit(void) {
  static int present_nosync(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PRESENT_NOSYNC"); v = e && *e && *e != '0'; } return v; }
  static void render_scale_init(void) {
  	static int done; if (done) return; done = 1;
@@ -1621,7 +1684,64 @@ index 6d364ff..e019dac 100644
  	if (n < 1) n = 1; if (n > RSCALE_MAX) n = RSCALE_MAX;
  	if (getenv("RECOMP_GFX_CHECK")) n = 1;
  	rscale = n; rscale_x = want_rscale_x(n); metrics_set_render_scale(n);
-@@ -2188,6 +2270,7 @@ static void pipeline_build(PipeJob *j) {
+@@ -1889,12 +1979,12 @@ static int trace_sync(void) {   /* RECOMP_GPU_TRACE_SYNC=1: every sync, flush an
+  * the depth-only scratch target, aborted in SDL's pending-destroy list (pointer being freed was not
+  * allocated) */
+ static void target_release(TargetEntry *e) {
+-	if (e->color) SDL_ReleaseGPUTexture(gpu(), e->color);
+-	if (e->fetch_copy) SDL_ReleaseGPUTexture(gpu(), e->fetch_copy);
+-	if (e->lo) SDL_ReleaseGPUTexture(gpu(), e->lo);
+-	if (e->snap) SDL_ReleaseGPUTexture(gpu(), e->snap);
+-	if (e->own_depth) SDL_ReleaseGPUTexture(gpu(), e->own_depth);
+-	if (e->mv) SDL_ReleaseGPUTexture(gpu(), e->mv);
++	if (e->color) { batch_retire(e->color, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->color); }
++	if (e->fetch_copy) { batch_retire(e->fetch_copy, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->fetch_copy); }
++	if (e->lo) { batch_retire(e->lo, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->lo); }
++	if (e->snap) { batch_retire(e->snap, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->snap); }
++	if (e->own_depth) { batch_retire(e->own_depth, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->own_depth); }
++	if (e->mv) { batch_retire(e->mv, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->mv); }
+ 	e->color = e->fetch_copy = e->lo = e->snap = e->depth = e->own_depth = e->mv = 0;
+ }
+ /* FSR upscaling (M4, RECOMP_FSR_RENDER=<n> below the render scale): the main target -- by its address and size, last
+@@ -2040,7 +2130,13 @@ static void target_upload_from_guest(TargetEntry *e) {
+ 	if (!bytes) floats_to_texels(e->kind, f, raw, npx);
+ 	SDL_GPUTransferBufferCreateInfo xci = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = n };
+ 	SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
+-	void *map = SDL_MapGPUTransferBuffer(gpu(), xb, true); memcpy(map, raw, n); SDL_UnmapGPUTransferBuffer(gpu(), xb);
++	void *map = xb ? SDL_MapGPUTransferBuffer(gpu(), xb, true) : 0;
++	if (!map) {   /* (no transfer memory: the target keeps its old pixels rather than the app closing) */
++		fprintf(stderr, "    gpu: target %#x upload: no transfer buffer (%s)\n", e->addr, SDL_GetError());
++		if (xb) SDL_ReleaseGPUTransferBuffer(gpu(), xb);
++		free(f); free(raw); e->cpu_dirty = 0; return;
++	}
++	memcpy(map, raw, n); SDL_UnmapGPUTransferBuffer(gpu(), xb);
+ 	free(f); free(raw);
+ 	SDL_GPUTexture *up = TSCALED(e) && target_lo(e) ? e->lo : e->color;   /* scaled: the 1x copy, then each pixel replicated up */
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu()); SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+@@ -2065,6 +2161,11 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
+ 	uint32_t npx = e->width * e->height, n = kind_bytes(e->kind) * npx;
+ 	SDL_GPUTransferBufferCreateInfo xci = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = n };
+ 	SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
++	if (!xb) {   /* (no transfer memory: what guest memory held stays, rather than the app closing) */
++		fprintf(stderr, "    gpu: target %#x download: no transfer buffer (%s)\n", e->addr, SDL_GetError());
++		if (!raw) memset(out, 0, 16u * npx);
++		return;
++	}
+ 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
+ 	SDL_GPUTexture *down = e->color;
+ 	if (TSCALED(e) && target_lo(e)) {   /* scaled: one sample of each pixel's n x n block, into the 1x copy (nearest: the guest's bytes are a sample, not a blend -- a packed G-buffer averaged is garbage) */
+@@ -2079,8 +2180,8 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
+ 	SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+ 	SDL_WaitForGPUFences(gpu(), true, &fence, 1); SDL_ReleaseGPUFence(gpu(), fence);
+ 	const uint8_t *map = SDL_MapGPUTransferBuffer(gpu(), xb, false);
+-	if (raw) memcpy(raw, map, n); else texels_to_floats(e->kind, map, out, npx);
+-	SDL_UnmapGPUTransferBuffer(gpu(), xb);
++	if (!map) { if (!raw) memset(out, 0, 16u * npx); }
++	else { if (raw) memcpy(raw, map, n); else texels_to_floats(e->kind, map, out, npx); SDL_UnmapGPUTransferBuffer(gpu(), xb); }
+ 	SDL_ReleaseGPUTransferBuffer(gpu(), xb);
+ }
+ /* an 8-bit target whose guest format is the GPU texture's own byte layout (gfx_target_plain_rgba8): guest memory takes the
+@@ -2188,6 +2289,7 @@ static void pipeline_build(PipeJob *j) {
  	if (mtl_archive_on) mtl_archive_want_clear();   /* (if SDL made none) */
  #endif
  	uint64_t dt = us_now() - tpb0; __atomic_add_fetch(&t_pipe_build, dt, __ATOMIC_RELAXED); __atomic_add_fetch(&n_pipe_builds, 1, __ATOMIC_RELAXED);
@@ -1629,7 +1749,7 @@ index 6d364ff..e019dac 100644
  	if (hitch_log() && (dt > 300 || j->async) && !j->p->prebuilt) fprintf(stderr, "    gpu hitch: pipeline %#x/%#x created in %.2f ms%s\n", j->vprog, j->fprog, dt / 1e3, j->async ? " (by a worker)" : "");
  	if (!pp) fprintf(stderr, "    gpu: pipeline %#x/%#x: %s\n", j->vprog, j->fprog, SDL_GetError());
  	j->p->pipe = pp;
-@@ -2277,12 +2360,12 @@ static void pipe_create_info(const GfxDraw *d, const ShaderEntry *vs, const Shad
+@@ -2277,12 +2379,12 @@ static void pipe_create_info(const GfxDraw *d, const ShaderEntry *vs, const Shad
  		bs.alpha_blend_op = conv_blendop(af);
  	}
  	if (fs->fzero) {   /* a FRAGCOLOR program's blend-unit variant (gfx_gpu_draw: no GXM blend of its own): the module outputs X (and 1 - K), the target supplies the colour it read */
@@ -1645,7 +1765,36 @@ index 6d364ff..e019dac 100644
  	}
  	/* SceGxmColorMask (A=1 R=2 G=4 B=8) -> SDL_GPUColorComponentFlags (R=1 G=2 B=4 A=8); forced to
  	 * nothing when the fragment program itself is disabled (depth/stencil still ran, above) */
-@@ -4218,7 +4301,13 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
+@@ -2440,8 +2542,8 @@ static DepthEntry *depth_entry_for(const GfxTarget *t, int sx, int sy, int *fres
+ 		}
+ 	}
+ 	DepthEntry *d = slot ? slot : oldest;
+-	if (d->tex) SDL_ReleaseGPUTexture(gpu(), d->tex); if (d->pre_z) SDL_ReleaseGPUTexture(gpu(), d->pre_z); if (d->pre_s) SDL_ReleaseGPUTexture(gpu(), d->pre_s);
+-	if (d->stored) SDL_ReleaseGPUTexture(gpu(), d->stored);
++	if (d->tex) { batch_retire(d->tex, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->tex); } if (d->pre_z) { batch_retire(d->pre_z, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->pre_z); } if (d->pre_s) { batch_retire(d->pre_s, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->pre_s); }
++	if (d->stored) { batch_retire(d->stored, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->stored); }
+ 	memset(d, 0, sizeof *d); d->key = key; d->w = t->stride; d->h = t->height; d->sx = (uint8_t)sx; d->sy = (uint8_t)sy; d->ds_stride = t->ds_stride ? t->ds_stride : t->stride; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; d->used = ++depthg_clock; d->gen = d->zgen = ++write_clock;
+ 	d->tex = depth_texture(d);
+ 	if (fresh) *fresh = 1;
+@@ -2631,7 +2733,7 @@ static TargetEntry *scratch_target(const GfxTarget *t) {
+ 	TargetEntry *e = &scratch_entry;
+ 	uint8_t sx, sy; target_scale(t->width, t->height, &sx, &sy);
+ 	if (!e->color || e->width != t->stride || e->height != t->height || e->sx != sx || e->sy != sy) {
+-		if (e->color) SDL_ReleaseGPUTexture(gpu(), e->color);
++		if (e->color) { batch_retire(e->color, "texture released"); SDL_ReleaseGPUTexture(gpu(), e->color); }
+ 		memset(e, 0, sizeof *e); e->width = t->stride; e->height = t->height; e->kind = TK_U8; e->sx = sx; e->sy = sy;
+ 		SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = kind_format(e->kind), .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+ 			.width = TSX(e, e->width), .height = TSY(e, e->height), .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
+@@ -4127,7 +4229,7 @@ static TexEntry *view_entry(const GfxTexture *tex, SDL_GPUTextureFormat vfmt, in
+ 	if (nviews < MAXVIEW) v = &views[nviews++];
+ 	else { v = &views[0]; for (int i = 1; i < MAXVIEW; i++) if (views[i].used < v->used) v = &views[i];
+ 		batch_retire(v->tex, "view released");
+-		if (v->tex) SDL_ReleaseGPUTexture(gpu(), v->tex);
++		if (v->tex) { batch_retire(v->tex, "texture released"); SDL_ReleaseGPUTexture(gpu(), v->tex); }
+ 		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]); }
+ 	memset(v, 0, sizeof *v); v->addr = tex->data; v->format = tex->format; v->width = tex->width; v->height = tex->height; v->layout = layout; v->used = ++tex_clock; v->vfmt = vfmt; v->sx = (uint8_t)sx; v->sy = (uint8_t)sy;
+ 	SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = vfmt, .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+@@ -4218,7 +4320,13 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
  		if (scene_snap) snap = 1;
  		else if (!scene_entry->self_read) { scene_entry->self_read = 1; fprintf(stderr, "    gpu: target %#x %ux%u read under its own draw (texture %#x %ux%u, draw clip %d,%d-%d,%d): its scenes start from guest memory\n", scene_entry->addr, scene_entry->width, scene_entry->height, tex->data, tex->width, tex->height, cur_wx0, cur_wy0, cur_wx1, cur_wy1); }
  	}
@@ -1660,7 +1809,7 @@ index 6d364ff..e019dac 100644
  	TargetEntry *best = 0; DepthEntry *dbest = 0;
  	for (int ti = 0; ti < ntargets; ti++) {   /* the newest target holding the texture's first texel */
  		TargetEntry *te2 = &targets[ti]; if (!te2->color) continue;
-@@ -4490,7 +4579,13 @@ static void fetch_apply(struct FetchJob *f, BatchEvent *e) {
+@@ -4490,7 +4598,13 @@ static void fetch_apply(struct FetchJob *f, BatchEvent *e) {
  	n_fetch_narrowed++;
  }
  static void fetch_narrow(const GfxDraw *d, const ShaderEntry *vs, BatchEvent *e, uint32_t vw, int sx0, int sy0, int sx1, int sy1) {
@@ -1675,7 +1824,7 @@ index 6d364ff..e019dac 100644
  	if (fn_threads < 0) {
  		const char *v = getenv("RECOMP_FETCH_BBOX_THREADS"); int nc = plat_cpu_count() / 2; fn_threads = v ? atoi(v) : nc < 1 ? 1 : nc > 4 ? 4 : nc;
  		for (int i = 0; i < fn_threads; i++) { pthread_t t; if (pthread_create(&t, 0, fn_worker, 0)) { fn_threads = i; break; } pthread_detach(t); }
-@@ -5330,7 +5425,14 @@ static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burs
+@@ -5330,7 +5444,14 @@ static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burs
  static void build_wait(const int *pending) {
  	uint64_t t0 = us_now();
  	if (__atomic_load_n(pending, __ATOMIC_ACQUIRE)) __atomic_store_n(&build_wait_since, SDL_GetTicksNS() | 1, __ATOMIC_RELAXED);
@@ -1690,7 +1839,7 @@ index 6d364ff..e019dac 100644
  	const uint64_t w0 = __atomic_exchange_n(&build_wait_since, 0, __ATOMIC_RELAXED);
  	if (w0) __atomic_add_fetch(&build_wait_total, SDL_GetTicksNS() - w0, __ATOMIC_RELAXED);
  	t_shader += us_now() - t0;
-@@ -5848,9 +5950,57 @@ static void prep_update(void) {   /* each warm-up step: the rate, and whether to
+@@ -5848,9 +5969,57 @@ static void prep_update(void) {   /* each warm-up step: the rate, and whether to
  		__atomic_store_n(&prep_state, PREP_CARD, __ATOMIC_RELEASE); prep_workers(1);
  	} else { fprintf(stderr, "    gpu: shader prep: %u of %d builds in %.1f s, about %.0f s left: no card\n", b, prep_total, el, eta); __atomic_store_n(&prep_state, PREP_QUIET, __ATOMIC_RELEASE); }
  }
@@ -1748,7 +1897,7 @@ index 6d364ff..e019dac 100644
  	const int st = __atomic_load_n(&prep_state, __ATOMIC_ACQUIRE);
  	const int d = (int)__atomic_load_n(&prep_built, __ATOMIC_RELAXED);
  	*total = prep_total; *done = d < prep_total ? d : prep_total;
-@@ -5859,12 +6009,27 @@ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
+@@ -5859,12 +6028,27 @@ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
  	return st == PREP_CARD ? 1 : st == PREP_BACKGROUND ? 2 : 0;
  }
  void gfx_gpu_shader_prep_skip(void) {   /* the card's Skip (any thread): the game goes on, the builds behind it */
@@ -1778,7 +1927,7 @@ index 6d364ff..e019dac 100644
  }
  static void warm_recipes_done(void) {   /* the recipes' warm-up is queued: the predicted shaders next, or done */
  	prep_finish();
-@@ -5992,7 +6157,7 @@ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
+@@ -5992,7 +6176,7 @@ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
  }
  void gfx_gpu_draw(const GfxDraw *d) {
  	if (!gpu() || !scene_entry) { if (!gpu() || scene_soft) gfx_soft_draw(d); return; }   /* (no target and no software scene: nothing begun to draw into -- dropped) */
@@ -1787,7 +1936,7 @@ index 6d364ff..e019dac 100644
  	if (ao_scene) ao_note_draw(d);   /* the main scene's camera, for its ambient occlusion */
  	if (d->clip_mode == 0x40000000u) return;   /* SCE_GXM_REGION_CLIP_ALL: nothing drawn (gfx_soft.c's record_tri agrees); scene_first_draw untouched so the next real draw still clears if it's the scene's first */
  	/* SCE_GXM_PRIMITIVE_POINTS: point sprites, expanded to quads on the CPU by gfx_soft.c's
-@@ -6077,16 +6242,18 @@ void gfx_gpu_draw(const GfxDraw *d) {
+@@ -6077,16 +6261,18 @@ void gfx_gpu_draw(const GfxDraw *d) {
  	/* fetch mode 1 (no framebuffer read: Vulkan) and a FRAGCOLOR program whose use of the colour it reads is a
  	 * blend the blend unit can do (usse_fragment_fb_blend -- Uncharted's deferred lights add into the HDR target,
  	 * its particles alpha-blend into it in the shader): that variant and blend, instead of a copy of the whole
@@ -1810,7 +1959,24 @@ index 6d364ff..e019dac 100644
  		for (int i = 0; i < ntold; i++) if (told[i] == h) seen = 1;
  		if (!seen && ntold < 64) { told[ntold++] = h; fprintf(stderr, "    gpu: fragment %#x reads the framebuffer and %s blending, no copy\n", d->fprog, what[g_fzero_draw]); }
  	}
-@@ -6785,6 +6952,7 @@ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pi
+@@ -6632,13 +6818,13 @@ static void apply_render_scale(int n) {
+ 	target_release(&scratch_entry); memset(&scratch_entry, 0, sizeof scratch_entry);
+ 	for (int i = 0; i < MAXDEPTHG; i++) {
+ 		DepthEntry *d = &depthsg[i];
+-		if (d->tex) SDL_ReleaseGPUTexture(gpu(), d->tex); if (d->pre_z) SDL_ReleaseGPUTexture(gpu(), d->pre_z); if (d->pre_s) SDL_ReleaseGPUTexture(gpu(), d->pre_s);
+-		if (d->stored) SDL_ReleaseGPUTexture(gpu(), d->stored);
++		if (d->tex) { batch_retire(d->tex, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->tex); } if (d->pre_z) { batch_retire(d->pre_z, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->pre_z); } if (d->pre_s) { batch_retire(d->pre_s, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->pre_s); }
++		if (d->stored) { batch_retire(d->stored, "texture released"); SDL_ReleaseGPUTexture(gpu(), d->stored); }
+ 		memset(d, 0, sizeof *d);
+ 	}
+ 	for (int i = 0; i < nviews; i++) {
+ 		TexEntry *v = &views[i];
+-		if (v->tex) SDL_ReleaseGPUTexture(gpu(), v->tex);
++		if (v->tex) { batch_retire(v->tex, "texture released"); SDL_ReleaseGPUTexture(gpu(), v->tex); }
+ 		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]);
+ 		memset(v, 0, sizeof *v);
+ 	}
+@@ -6785,6 +6971,7 @@ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pi
  	}
  	gpu_frame_no++;   /* textures are re-checked against guest memory from here on */
  	if (gpu()) recipes_step();
@@ -3491,10 +3657,41 @@ index e533607..9bd6b53 100644
  	if (socks[A0].type == 3) { RET(0); return; }
  	struct sockaddr_in sa; to_host_addr(A1, &sa); char s[48];
 diff --git a/runtime/net/np.c b/runtime/net/np.c
-index 9bcffb4..7cd5efa 100644
+index 9bcffb4..d0e0d93 100644
 --- a/runtime/net/np.c
 +++ b/runtime/net/np.c
-@@ -185,6 +185,32 @@ static uint32_t make_ticket(uint8_t *t, const char *service_id, int major) {
+@@ -47,8 +47,19 @@
+ #include "online/m2.h"
+ #include "online/overlay.h"
+ #include "settings.h"
++#ifdef _WIN32
++#include <winsock2.h>
++#include <ws2tcpip.h>
++#define SIG_CLOSE closesocket
++#else
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <unistd.h>
++#define SIG_CLOSE close
++#endif
+ 
+-static int np_log(void) { static int v = -1; if (v < 0) v = getenv("RECOMP_NP_LOG") != 0; return v; }
++static int np_log(void) { static int v = -1; if (v < 0) v = getenv("RECOMP_NP_LOG") ? atoi(getenv("RECOMP_NP_LOG")) : 0; return v; }
+ 
+ /* ---- the account */
+ uint64_t np_account_id(void);
+@@ -114,7 +125,9 @@ static void h_np_term(Cpu *c) { RET(0); }
+ static void h_np_state(Cpu *c) { if (A0) WR32(A0, 3); RET(0); }   /* SCE_NP_SERVICE_STATE_ONLINE */
+ static void h_np_register_state(Cpu *c) { pthread_mutex_lock(&np_lock); state_cb = A0; state_arg = A1; state_pending = A0 != 0; pthread_mutex_unlock(&np_lock); RET(0); }
+ static void h_np_unregister_state(Cpu *c) { pthread_mutex_lock(&np_lock); state_cb = 0; state_pending = 0; pthread_mutex_unlock(&np_lock); RET(0); }
++static void np_sig_dispatch(Cpu *c);
+ static void h_np_check_callback(Cpu *c) {
++	np_sig_dispatch(c);
+ 	pthread_mutex_lock(&np_lock);
+ 	uint32_t cb = state_pending ? state_cb : 0, arg = state_arg; state_pending = 0;
+ 	pthread_mutex_unlock(&np_lock);
+@@ -185,6 +198,32 @@ static uint32_t make_ticket(uint8_t *t, const char *service_id, int major) {
  	uint32_t rest = at - 8; t[4] = (uint8_t)(rest >> 24); t[5] = (uint8_t)(rest >> 16); t[6] = (uint8_t)(rest >> 8); t[7] = (uint8_t)rest;
  	return at;
  }
@@ -3527,7 +3724,7 @@ index 9bcffb4..7cd5efa 100644
  static void h_np_auth_init(Cpu *c) { RET(0); }
  /* (const SceNpAuthRequestParameter *): { size, version, serviceId, cookie, cookieSize, entitlementId, consumedCount, ticketCb, cbArg } */
  static void h_np_auth_start(Cpu *c) {
-@@ -209,7 +235,18 @@ static void h_np_auth_get_ticket(Cpu *c) {   /* (id, buf, len) */
+@@ -209,7 +248,18 @@ static void h_np_auth_get_ticket(Cpu *c) {   /* (id, buf, len) */
  	RET(0);
  }
  static void h_np_auth_destroy(Cpu *c) { uint32_t i = A0 - 1; if (i < MAXAUTH) { pthread_mutex_lock(&np_lock); auths[i].used = 0; pthread_mutex_unlock(&np_lock); } RET(0); }
@@ -3547,7 +3744,7 @@ index 9bcffb4..7cd5efa 100644
  /* NpManager's ticket requests (np_matching2's login: the ticket goes to the matching server in tag 0x11; no service id is
   * passed, the shell picks the ticket): create() -> an id, get(id, buf, u32 *size) -> the ticket (buf NULL: its size
   * only), delete(id), abort(id). The same unsigned 3.0 ticket as the auth requests; a community server reads its NP id. */
-@@ -222,6 +259,10 @@ static void h_np_ticket_get(Cpu *c) {
+@@ -222,14 +272,41 @@ static void h_np_ticket_get(Cpu *c) {
  	RET(0);
  }
  
@@ -3558,10 +3755,27 @@ index 9bcffb4..7cd5efa 100644
  /* ---- basic, lookup */
  static void h_np_zero(Cpu *c) { RET(0); }
  static void h_np_count_zero(Cpu *c) { if (A0) WR32(A0, 0); RET(0); }
-@@ -232,6 +273,17 @@ static void h_np_lookup_profile(Cpu *c) {   /* (req, npId, userInfo, aboutMe, la
- 	if (A2 && A1) memcpy(G(A2), G(A1), 0x24);
- 	RET(0);
- }
+ static void h_np_entries_none(Cpu *c) { if (A3) WR32(A3, 0); RET(0); }   /* (start, entries, num, *retrieved, opt) */
+ static uint32_t next_lookup = 1;
+ static void h_np_lookup_create(Cpu *c) { RET(__atomic_fetch_add(&next_lookup, 1, __ATOMIC_RELAXED)); }
+-static void h_np_lookup_profile(Cpu *c) {   /* (req, npId, userInfo, aboutMe, languages, countryCode, avatarImage, opt): userInfo starts with the SceNpId */
+-	if (A2 && A1) memcpy(G(A2), G(A1), 0x24);
++/* sceNpLookupUserProfileAsync(req, avatarSizeType, const SceNpId *npId, SceNpUserInfo *userInfo, aboutMe, languages,
++ * countryCode, avatarImage, ...): SceNpUserInfo is the SceNpId (0x24), the avatar's URL (0x80), the online name. The URL is
++ * PSN's default avatar's: a game that downloads it gets it from its own server stand-in if it has one, else not at all
++ * (net.c). Until 2026-12-15 this read the size type as the id and wrote over the caller's id: LittleBigPlanet asked again
++ * every frame, its publishing earth loading for ever */
++#define NP_DEFAULT_AVATAR "http://static-resource.np.community.playstation.net/avatar/default/DefaultAvatar.png"
++static void h_np_lookup_profile(Cpu *c) {
++	if (A3) {
++		memset(G(A3), 0, 0xd8);
++		if (A2) memcpy(G(A3), G(A2), 0x24);
++		memcpy(G(A3 + 0x24), NP_DEFAULT_AVATAR, sizeof NP_DEFAULT_AVATAR);
++		if (A2) memcpy(G(A3 + 0xa4), G(A2), 16);   /* (the online name: the handle) */
++	}
++	if (np_log()) fprintf(stderr, "    np: user profile of %.16s\n", A2 ? (const char *)G(A2) : "?");
++	RET(0);
++}
 +/* sceNpLookupNpId(req, const SceNpOnlineId *, SceNpId *out, opt): the NP id of a player by their online id, at once --
 + * this copy's player as np.c makes it, anyone else with the same platform fields (LittleBigPlanet's earth, a creator's
 + * page, waits on it) */
@@ -3571,12 +3785,209 @@ index 9bcffb4..7cd5efa 100644
 +	if (!strcasecmp(want, id)) write_np_id(A2);
 +	else { memset(G(A2), 0, 0x24); memcpy(G(A2), want, strlen(want)); memcpy(G(A2 + 0x14), "a1uspsp2", 8); WR8(A2 + 0x1c, 1); }
 +	if (np_log()) fprintf(stderr, "    np: lookup np id of %s\n", want);
+ 	RET(0);
+ }
+ static void h_np_lookup_poll(Cpu *c) { if (A1) WR32(A1, 0); RET(0); }   /* finished, result 0 */
+@@ -282,6 +359,7 @@ static void h_np_basic_send(Cpu *c) {   /* (const SceNpId *to, const SceNpBasicI
+ 	RET(0);
+ }
+ static void h_np_basic_check_callback(Cpu *c) {
++	np_sig_dispatch(c);
+ 	uint8_t from[0x24], data[0x200]; int n;
+ 	while ((n = bmsg_poll(from, data, sizeof data)) >= 0) {
+ 		pthread_mutex_lock(&np_lock); const uint32_t h = basic_handler, arg = basic_arg; pthread_mutex_unlock(&np_lock);
+@@ -347,6 +425,190 @@ static void h_np_offline_check_callback(Cpu *c) {
+ 	if (cb) { if (np_log()) fprintf(stderr, "    np: service state SIGNED_OUT -> callback %#x\n", cb); guest_call4(c, cb, 1, arg, 0, 0); }
+ 	RET(0);
+ }
++/* ---- signaling: NpSignaling (LittleBigPlanet's own, not np_matching2's), between copies on one local network. A game
++ * activates a connection to a player by NpId; the player's copy is where its own game says it is (np_sig_known_peer:
++ * LittleBigPlanet's server stand-in hears the other copies' rooms, packs/PCSF00021/server.c), or where the player's copy
++ * last spoke from. The two copies tell each other over UDP port 36584, our own format, nothing of Sony's:
++ *   "NVSG", u8 version 1, u8 kind ('A' activated, 'K' heard it, 'D' deactivated), the sender's online id (16), the one it
++ *   is for (16), and for 'A' the activation's own number (u32: a new number is a new activation, even on a connection
++ *   left from a copy that stopped without a word)
++ * and the game's own traffic then goes between their P2P ports (3658, net.c) as the connection's peer address says. The
++ * events reach the handler the game gave sceNpSignalingCreateCtx (ctx, connection, event, error, argument) at its next
++ * sceNpCheckCallback / sceNpBasicCheckCallback: 1 established (both sides), 10 the peer activated it (the side that
++ * didn't ask), 11 the peer deactivated it, 0 dead (no such player heard of in 10 s). As on a Vita, each side's activation
++ * is its own: a connection lives while either side holds it. A host that answers a player's join lets go of its own
++ * (LittleBigPlanet does, right after its answer), and the player, still holding it, hears only "peer deactivated" --
++ * ending it there too lost the answer ("Failed to get response from people we wanted to join", 2026-12-15). */
++enum { SIG_PORT = 36584, SIG_CONNS = 16, SIG_PEERS = 32, SIG_EVENTS = 64 };
++static struct { int used, status, self, peer; uint32_t token, ptoken; char who[17]; uint8_t npid[0x24]; uint32_t ip; time_t asked; int told; } sig_conn[SIG_CONNS];   /* (status: 0 inactive, 1 pending, 2 active) */
++static struct { char who[17]; uint32_t ip; } sig_peer[SIG_PEERS];
++static struct { uint32_t conn, event, error; } sig_ev[SIG_EVENTS];
++static int sig_nev, sig_sock = -1, sig_next_peer;
++static uint32_t sig_handler, sig_arg;
++static pthread_mutex_t sig_lock = PTHREAD_MUTEX_INITIALIZER;
++static void sig_event(int conn, uint32_t ev, uint32_t err) { if (sig_nev < SIG_EVENTS) { sig_ev[sig_nev].conn = (uint32_t)conn + 1; sig_ev[sig_nev].event = ev; sig_ev[sig_nev].error = err; sig_nev++; } }
++static uint32_t sig_peer_ip(const char *who) { for (int i = 0; i < SIG_PEERS; i++) if (sig_peer[i].ip && !strncmp(sig_peer[i].who, who, 16)) return sig_peer[i].ip; return 0; }
++void np_sig_known_peer(const char *who, uint32_t ip) {   /* (network order) */
++	if (!who || !*who || !ip) return;
++	pthread_mutex_lock(&sig_lock);
++	int i; for (i = 0; i < SIG_PEERS; i++) if (sig_peer[i].ip && !strncmp(sig_peer[i].who, who, 16)) break;
++	if (i == SIG_PEERS) { i = sig_next_peer; sig_next_peer = (sig_next_peer + 1) % SIG_PEERS; }
++	snprintf(sig_peer[i].who, sizeof sig_peer[i].who, "%.16s", who); sig_peer[i].ip = ip;
++	pthread_mutex_unlock(&sig_lock);
++}
++static void sig_send(uint32_t ip, char kind, const char *to, uint32_t token) {
++	if (sig_sock < 0 || !ip) return;
++	uint8_t b[42]; char me[17]; np_online_id(me);
++	memcpy(b, "NVSG", 4); b[4] = 1; b[5] = (uint8_t)kind; memset(b + 6, 0, 32); memcpy(b + 6, me, strnlen(me, 16)); memcpy(b + 22, to, strnlen(to, 16)); memcpy(b + 38, &token, 4);
++	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(SIG_PORT); a.sin_addr.s_addr = ip;
++	sendto(sig_sock, (const char *)b, sizeof b, 0, (struct sockaddr *)&a, sizeof a);
++}
++static int sig_find(const char *who) { for (int i = 0; i < SIG_CONNS; i++) if (sig_conn[i].used && !strncmp(sig_conn[i].who, who, 16)) return i; return -1; }
++static int sig_new(const char *who) {
++	for (int i = 0; i < SIG_CONNS; i++) if (!sig_conn[i].used) {
++		memset(&sig_conn[i], 0, sizeof sig_conn[i]); sig_conn[i].used = 1; snprintf(sig_conn[i].who, sizeof sig_conn[i].who, "%.16s", who);
++		memcpy(sig_conn[i].npid, who, strnlen(who, 16)); memcpy(sig_conn[i].npid + 0x14, "a1uspsp2", 8); sig_conn[i].npid[0x1c] = 1;
++		return i;
++	}
++	return -1;
++}
++static void *sig_main(void *arg) {
++	(void)arg; uint8_t b[64];
++	for (;;) {
++		struct sockaddr_in from; socklen_t l = sizeof from;
++		const int n = (int)recvfrom(sig_sock, (char *)b, sizeof b, 0, (struct sockaddr *)&from, &l);
++		if (n < 38 || memcmp(b, "NVSG", 4) || b[4] != 1) continue;
++		char who[17], to[17], me[17]; memcpy(who, b + 6, 16); who[16] = 0; memcpy(to, b + 22, 16); to[16] = 0; np_online_id(me);
++		if (strncmp(to, me, 16) || !*who) continue;
++		np_sig_known_peer(who, from.sin_addr.s_addr);
++		pthread_mutex_lock(&sig_lock);
++		int i = sig_find(who);
++		if (b[5] == 'A') {   /* the peer activated it: ours, active, and it hears so */
++			if (i < 0) i = sig_new(who);
++			uint32_t tok = 0; if (n >= 42) memcpy(&tok, b + 38, 4);
++			if (i >= 0 && (!sig_conn[i].peer || tok != sig_conn[i].ptoken)) {   /* (a new activation from the peer, on a connection of ours left from before or a new one) */
++				sig_conn[i].peer = 1; sig_conn[i].ptoken = tok; sig_conn[i].ip = from.sin_addr.s_addr; sig_conn[i].status = 2; sig_event(i, 10, 0); sig_event(i, 1, 0);
++			}
++			if (i >= 0) sig_send(from.sin_addr.s_addr, 'K', who, 0);
++		} else if (b[5] == 'K' && i >= 0 && sig_conn[i].status != 2) { sig_conn[i].ip = from.sin_addr.s_addr; sig_conn[i].status = 2; sig_event(i, 1, 0); }
++		else if (b[5] == 'D' && i >= 0 && sig_conn[i].status) {   /* the peer let go: dead only if this side doesn't hold it */
++			sig_conn[i].peer = 0; sig_event(i, 11, 0);
++			if (!sig_conn[i].self) { sig_conn[i].status = 0; sig_conn[i].used = 0; sig_event(i, 0, 0); }
++		}
++		pthread_mutex_unlock(&sig_lock);
++		fprintf(stderr, "    np: signaling '%c' from %s (%s)\n", b[5], who, inet_ntoa(from.sin_addr));
++	}
++	return 0;
++}
++static void h_np_sig_init(Cpu *c) {
++	pthread_mutex_lock(&sig_lock);
++	if (sig_sock < 0 && net_online()) {
++		sig_sock = (int)socket(AF_INET, SOCK_DGRAM, 0);
++		struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(SIG_PORT); a.sin_addr.s_addr = htonl(INADDR_ANY);
++		if (sig_sock >= 0 && bind(sig_sock, (struct sockaddr *)&a, sizeof a)) { fprintf(stderr, "    np: signaling: port %d taken, only outgoing\n", SIG_PORT); a.sin_port = 0; bind(sig_sock, (struct sockaddr *)&a, sizeof a); }
++		if (sig_sock >= 0) { pthread_t t; pthread_create(&t, 0, sig_main, 0); pthread_detach(t); }
++	}
++	pthread_mutex_unlock(&sig_lock);
 +	RET(0);
 +}
- static void h_np_lookup_poll(Cpu *c) { if (A1) WR32(A1, 0); RET(0); }   /* finished, result 0 */
- 
- /* ---- the NP common library's internals Sony's own np_matching2 calls (KZ_NP_MODULES), read from the 3.74 np_common.suprx */
-@@ -366,7 +418,7 @@ const HleEntry hle_np[] = {
++static void h_np_sig_create_ctx(Cpu *c) {   /* (const SceNpId *, handler, arg, int *ctx) */
++	pthread_mutex_lock(&sig_lock); sig_handler = A1; sig_arg = A2; pthread_mutex_unlock(&sig_lock);
++	if (A3) WR32(A3, 1);
++	if (np_log()) fprintf(stderr, "    np: signaling context, handler %#x\n", A1);
++	RET(0);
++}
++static void h_np_sig_destroy_ctx(Cpu *c) { pthread_mutex_lock(&sig_lock); sig_handler = 0; pthread_mutex_unlock(&sig_lock); RET(0); }
++static void h_np_sig_activate(Cpu *c) {   /* (ctx, const SceNpId *, int *conn) */
++	if (!A1) { RET(0x80022b02u); return; }
++	char who[17]; memcpy(who, G(A1), 16); who[16] = 0;
++	pthread_mutex_lock(&sig_lock);
++	int i = sig_find(who); if (i < 0) i = sig_new(who);
++	if (i >= 0) {
++		if (A1) memcpy(sig_conn[i].npid, G(A1), 0x24);
++		sig_conn[i].self = 1;
++		if (sig_conn[i].status == 2) sig_event(i, 1, 0);   /* (activated by the peer first: it is up both ways) */
++		else { static uint32_t next; if (!next) next = (uint32_t)time(0) * 2654435761u | 1; sig_conn[i].token = next += 2;
++		       sig_conn[i].status = 1; sig_conn[i].asked = time(0); sig_conn[i].told = 0; }
++		sig_conn[i].told = 0;
++	}
++	pthread_mutex_unlock(&sig_lock);
++	if (i < 0) { RET(0x80022b07u); return; }   /* (too many connections) */
++	if (A2) WR32(A2, (uint32_t)i + 1);
++	fprintf(stderr, "    np: signaling: connection %d to %s\n", i + 1, who);
++	RET(0);
++}
++/* sceNpSetPlatformType(SceNpId *, type): the platform the id is of, at +0x18 (1 PS3, 2 Vita, 3 PS4) */
++static void h_np_set_platform(Cpu *c) {
++	static const char *const name[] = {"", "ps3", "psp2", "ps4"};
++	if (!A0 || A1 > 3) { RET(0x80550601u); return; }
++	memset(G(A0 + 0x18), 0, 4); memcpy(G(A0 + 0x18), name[A1], strlen(name[A1])); RET(0);
++}
++static void h_np_sig_deactivate(Cpu *c) {   /* (ctx, conn) */
++	const int i = (int)A1 - 1;
++	pthread_mutex_lock(&sig_lock);
++	if (i >= 0 && i < SIG_CONNS && sig_conn[i].used) {   /* its own activation let go: still the peer's, if it holds it; one it never activated, ended */
++		const int kept = sig_conn[i].self && sig_conn[i].peer && sig_conn[i].status == 2;   /* (the peer's still: it hears nothing) */
++		if (sig_conn[i].status && !kept) sig_send(sig_conn[i].ip, 'D', sig_conn[i].who, 0);
++		if (!kept) sig_conn[i].used = 0;
++		sig_conn[i].self = 0;
++	}
++	pthread_mutex_unlock(&sig_lock);
++	RET(0);
++}
++static void h_np_sig_status(Cpu *c) {   /* (ctx, conn, int *status, SceNetInAddr *, SceNetInPort_t *) */
++	const int i = (int)A1 - 1; int st = 0; uint32_t ip = 0;
++	pthread_mutex_lock(&sig_lock); if (i >= 0 && i < SIG_CONNS && sig_conn[i].used) { st = sig_conn[i].status; ip = sig_conn[i].ip; } pthread_mutex_unlock(&sig_lock);
++	if (i < 0 || i >= SIG_CONNS) { RET(0x80022b06u); return; }
++	if (A2) WR32(A2, (uint32_t)st);
++	if (A3) { uint32_t v = st == 2 ? ip : 0; memcpy(G(A3), &v, 4); }
++	if (STK(0)) { uint16_t pt = st == 2 ? htons(3658) : 0; memcpy(G(STK(0)), &pt, 2); }
++	RET(0);
++}
++static void h_np_sig_info(Cpu *c) {   /* (ctx, conn, code, SceNpSignalingConnectionInfo *) */
++	const int i = (int)A1 - 1;
++	if (i < 0 || i >= SIG_CONNS || !A3) { RET(0x80022b06u); return; }
++	pthread_mutex_lock(&sig_lock); const int used = sig_conn[i].used; const uint32_t ip = sig_conn[i].ip; uint8_t npid[0x24]; memcpy(npid, sig_conn[i].npid, 0x24); pthread_mutex_unlock(&sig_lock);
++	if (!used) { RET(0x80022b06u); return; }
++	switch (A2) {
++	case 1: WR32(A3, 20); break;              /* RTT: a local network's (20, small in either unit the games read it in: LittleBigPlanet
++	                                             let a player join, then dropped them, at 5000 -- milliseconds to it, 2026-12-15) */
++	case 2: WR32(A3, 10000000); break;        /* bandwidth, bits a second */
++	case 3: memcpy(G(A3), npid, 0x24); break; /* the peer's NpId */
++	case 4: case 5: { uint16_t pt = htons(3658); memcpy(G(A3), &ip, 4); memcpy(G(A3 + 4), &pt, 2); break; }   /* peer / mapped address */
++	case 6: WR32(A3, 0); break;               /* packet loss */
++	default: RET(0x80022b02u); return;
++	}
++	RET(0);
++}
++/* the handler: (ctx, connection, event, error, argument), the fifth on the stack (guest_call4 takes four) */
++static void np_sig_call(Cpu *c, uint32_t h, uint32_t conn, uint32_t ev, uint32_t err, uint32_t arg) {
++	extern GuestFn guest_lookup(uint32_t a);
++	GuestFn f = guest_lookup(h & ~1u); if (!f) return;
++	Cpu n = *c; n.r[0] = 1; n.r[1] = conn; n.r[2] = ev; n.r[3] = err;
++	n.r[13] = (c->r[13] - 512) & ~7u; WR32(n.r[13], arg); n.r[14] = 0xfffffffe;
++	f(&n);
++}
++/* the events waiting, to the game's handler; and a connection asked for: its activation sent each second until heard */
++static void np_sig_dispatch(Cpu *c) {
++	uint32_t conn[SIG_EVENTS], ev[SIG_EVENTS], err[SIG_EVENTS]; int n; uint32_t h, arg;
++	pthread_mutex_lock(&sig_lock);
++	const time_t now = time(0);
++	for (int i = 0; i < SIG_CONNS; i++) if (sig_conn[i].used && sig_conn[i].status == 1) {
++		if (!sig_conn[i].ip) sig_conn[i].ip = sig_peer_ip(sig_conn[i].who);
++		if (sig_conn[i].told != (int)(now - sig_conn[i].asked) && sig_conn[i].ip) { sig_conn[i].told = (int)(now - sig_conn[i].asked); sig_send(sig_conn[i].ip, 'A', sig_conn[i].who, sig_conn[i].token); }
++		if (now - sig_conn[i].asked >= 10) { sig_conn[i].status = 0; sig_event(i, 0, 0x80022b05u); fprintf(stderr, "    np: signaling: %s not heard of\n", sig_conn[i].who); }
++	}
++	n = sig_nev;
++	for (int i = 0; i < n; i++) { conn[i] = sig_ev[i].conn; ev[i] = sig_ev[i].event; err[i] = sig_ev[i].error; }
++	sig_nev = 0; h = sig_handler; arg = sig_arg;
++	pthread_mutex_unlock(&sig_lock);
++	if (!h) return;
++	for (int i = 0; i < n; i++) {
++		fprintf(stderr, "    np: signaling event %u on connection %u -> handler %#x\n", ev[i], conn[i], h);
++		np_sig_call(c, h, conn[i], ev[i], err[i], arg);
++	}
++}
++
+ const HleEntry hle_np_offline[] = {
+ 	{"sceNpInit", h_np_offline_init}, {"sceNpTerm", h_np_offline_init}, {"sceNpGetServiceState", h_np_offline_state},
+ 	{"sceNpRegisterServiceStateCallback", h_np_register_state}, {"sceNpUnregisterServiceStateCallback", h_np_unregister_state},
+@@ -366,15 +628,19 @@ const HleEntry hle_np[] = {
  	{"sceNpManagerGetContentRatingFlag", h_np_rating}, {"sceNpManagerGetChatRestrictionFlag", h_np_chat_restriction},
  	{"sceNpAuthInit", h_np_auth_init}, {"sceNpAuthTerm", h_np_zero}, {"sceNpAuthCreateStartRequest", h_np_auth_start},
  	{"sceNpAuthGetTicket", h_np_auth_get_ticket}, {"sceNpAuthDestroyRequest", h_np_auth_destroy}, {"sceNpAuthAbortRequest", h_np_zero},
@@ -3585,17 +3996,33 @@ index 9bcffb4..7cd5efa 100644
  	{"sceNpBasicInit", h_np_zero}, {"sceNpBasicTerm", h_np_zero}, {"sceNpBasicRegisterHandler", h_np_basic_register}, {"sceNpBasicUnregisterHandler", h_np_basic_unregister},
  	{"sceNpBasicRegisterJoinGameAckHandler", h_np_zero}, {"sceNpBasicUnregisterJoinGameAckHandler", h_np_zero}, {"sceNpBasicCheckCallback", h_np_basic_check_callback},
  	{"sceNpBasicGetFriendListEntryCount", h_np_count_zero}, {"sceNpBasicGetBlockListEntryCount", h_np_count_zero},
-@@ -374,7 +426,7 @@ const HleEntry hle_np[] = {
+ 	{"sceNpBasicGetFriendListEntries", h_np_entries_none}, {"sceNpBasicGetBlockListEntries", h_np_entries_none},
++	{"sceNpBasicRecordPlaySessionLog", h_np_zero}, {"sceNpSetPlatformType", h_np_set_platform},
  	{"sceNpBasicSetInGamePresence", h_np_zero}, {"sceNpBasicSendInGameDataMessage", h_np_basic_send}, {"sceNpBasicJoinGameAckResponseSend", h_np_zero},
  	{"sceNpLookupInit", h_np_zero}, {"sceNpLookupTerm", h_np_zero}, {"sceNpLookupCreateTitleCtx", h_np_lookup_create}, {"sceNpLookupDeleteTitleCtx", h_np_zero},
  	{"sceNpLookupCreateRequest", h_np_lookup_create}, {"sceNpLookupDeleteRequest", h_np_zero}, {"sceNpLookupAbortRequest", h_np_zero},
 -	{"sceNpLookupUserProfileAsync", h_np_lookup_profile}, {"sceNpLookupPollAsync", h_np_lookup_poll},
-+	{"sceNpLookupUserProfileAsync", h_np_lookup_profile}, {"sceNpLookupNpId", h_np_lookup_np_id}, {"sceNpLookupWaitAsync", h_np_lookup_poll},   /* (req, int *result): done, 0 */ {"sceNpLookupPollAsync", h_np_lookup_poll},
++	{"sceNpLookupUserProfileAsync", h_np_lookup_profile}, {"sceNpLookupUserProfile", h_np_lookup_profile}, {"sceNpLookupNpId", h_np_lookup_np_id}, {"sceNpLookupWaitAsync", h_np_lookup_poll},   /* (req, int *result): done, 0 */ {"sceNpLookupPollAsync", h_np_lookup_poll},
++	{"sceNpSignalingInit", h_np_sig_init}, {"sceNpSignalingTerm", h_np_zero}, {"sceNpSignalingCreateCtx", h_np_sig_create_ctx}, {"sceNpSignalingDestroyCtx", h_np_sig_destroy_ctx},
++	{"sceNpSignalingActivateConnection", h_np_sig_activate}, {"sceNpSignalingDeactivateConnection", h_np_sig_deactivate},
++	{"sceNpSignalingGetConnectionStatus", h_np_sig_status}, {"sceNpSignalingGetConnectionInfo", h_np_sig_info},
  	{"sceNpCmpNpId", h_np_cmp_np_id}, {"sceNpCmpOnlineId", h_np_cmp_online_id}, {"sceNpCmpNpIdInOrder", h_np_cmp_np_id_in_order},   /* (np_common's own, when it's loaded) */
  	{0, 0},
  };
+diff --git a/runtime/platform/platform.h b/runtime/platform/platform.h
+index 64f6332..854cb7b 100644
+--- a/runtime/platform/platform.h
++++ b/runtime/platform/platform.h
+@@ -32,6 +32,7 @@ void plat_set_crash_handler(PlatCrashFn fn);
+ void plat_backtrace(FILE *f);                            /* this thread's native stack, best effort */
+ 
+ /* time and processors */
++void plat_prefer_fast_cores(void);                      /* the calling thread off the little CPU cores (Android; elsewhere nothing) */
+ int plat_cpu_count(void);                                /* online logical processors */
+ double plat_cpu_seconds(void);                           /* this process's CPU time so far, user + system */
+ uint64_t plat_now_us(void);                              /* a monotonic microsecond clock for intervals, the platform's cheapest (not one to
 diff --git a/runtime/platform/platform_posix.c b/runtime/platform/platform_posix.c
-index f051b47..7417d1e 100644
+index f051b47..45c90f2 100644
 --- a/runtime/platform/platform_posix.c
 +++ b/runtime/platform/platform_posix.c
 @@ -14,13 +14,26 @@
@@ -3626,7 +4053,7 @@ index f051b47..7417d1e 100644
  int plat_protect(void *p, size_t bytes, int writable) { return mprotect(p, bytes, writable < 0 ? PROT_NONE : writable ? PROT_READ | PROT_WRITE : PROT_READ); }
  size_t plat_page_size(void) { long ps = sysconf(_SC_PAGESIZE); return ps > 0 ? (size_t)ps : 4096; }
  
-@@ -49,12 +62,28 @@ static void install(void) {
+@@ -49,16 +62,59 @@ static void install(void) {
  }
  void plat_add_fault_hook(PlatFaultHook hook) { install(); if (nhooks < MAX_HOOKS) hooks[nhooks++] = hook; }
  void plat_set_crash_handler(PlatCrashFn fn) { crash_fn = fn; install(); }
@@ -3656,6 +4083,37 @@ index f051b47..7417d1e 100644
  #endif
  }
  
+ int plat_cpu_count(void) { long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? (int)n : 1; }
++#if defined(__ANDROID__)
++#include <sched.h>
++#include <stdio.h>
++/* the calling thread off the phone's little cores: on the Thor's Snapdragons (8 Gen 2: cpu0-2 Cortex-A510; 865 on the
++ * Lite: cpu0-3 A55) the scheduler put the game's render thread on one now and then and a frame took 50 ms (20 fps in
++ * busy levels). The little cluster is the one whose top clock is the lowest; every other core stays allowed.
++ * RECOMP_ALL_CORES=1 leaves the scheduler free (an A/B check) */
++void plat_prefer_fast_cores(void) {
++	static int ready; static cpu_set_t fast; static int usable;
++	if (!ready) {
++		long mx[64]; int n = plat_cpu_count(); if (n > 64) n = 64; long lo = 0;
++		for (int i = 0; i < n; i++) {
++			char path[96]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
++			FILE *f = fopen(path, "r"); mx[i] = 0; if (f) { if (fscanf(f, "%ld", &mx[i]) != 1) mx[i] = 0; fclose(f); }
++			if (mx[i] && (!lo || mx[i] < lo)) lo = mx[i];
++		}
++		CPU_ZERO(&fast); int k = 0;
++		for (int i = 0; i < n; i++) if (mx[i] > lo) { CPU_SET(i, &fast); k++; }
++		usable = k >= 2 && !getenv("RECOMP_ALL_CORES");
++		if (usable) fprintf(stderr, "    cpu: game threads on the %d fast cores (the little ones, %ld MHz, left to the system)\n", k, lo / 1000);
++		ready = 1;
++	}
++	if (usable) sched_setaffinity(0, sizeof fast, &fast);
++}
++#else
++void plat_prefer_fast_cores(void) {}
++#endif
+ double plat_cpu_seconds(void) {
+ 	struct rusage ru; getrusage(RUSAGE_SELF, &ru);
+ 	return ru.ru_utime.tv_sec + ru.ru_utime.tv_usec / 1e6 + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec / 1e6;
 diff --git a/runtime/tests/README.md b/runtime/tests/README.md
 index 785f6ca..6eb6d4a 100644
 --- a/runtime/tests/README.md

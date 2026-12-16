@@ -2,7 +2,8 @@
  * LittleBigPlanet PS Vita (PCSF00021): its Community, offline. The game's server (lbpvita.online.scee.com, shut down by
  * Sony) answered inside the game's own process (runtime/net/http.c http_local_server), from the levels kept on this Thor:
  * the ones the player publishes from the moon and the ones imported from a file (android/thor/Community.java). Nothing
- * leaves the Thor: no other host is asked, and the online modes' peer finding stays off (RECOMP_ONLINE_OVERLAY=0).
+ * leaves the local network: no other host is asked, and the online modes' internet peer finding stays off
+ * (RECOMP_ONLINE_OVERLAY=0, no DHT). Playing together: other Thors on the same Wi-Fi, their rooms heard here (below, /match).
  *
  * The store, in the save's folder (savedata0:.community/):
  *   r/<sha1>          every piece of every level (the level itself, its icon, its sounds, stickers, objects...), named
@@ -20,6 +21,12 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include "net.h"
 #include "sha1.h"
 
@@ -80,8 +87,10 @@ static const char *between(const char *x, const char *tag, size_t *len) {
 }
 
 static int lbp_server(const char *method, const char *path, const char *headers, const void *body, size_t blen, HttpLocalReply *r);
+static int avatar_server(const char *method, const char *path, const char *headers, const void *body, size_t blen, HttpLocalReply *r);
 __attribute__((constructor)) static void lbp_server_register(void) {
 	http_local_server("lbpvita.online.scee.com", lbp_server); http_local_server("lbpvita-beta.online.scee.com", lbp_server);
+	http_local_server("static-resource.np.community.playstation.net", avatar_server);
 }
 
 /* resources: GET /r/<sha1>, POST /upload/<sha1> (kept only if its bytes are what its name says) */
@@ -224,7 +233,7 @@ static int list_reply(HttpLocalReply *r, const char *path, const char *root, Kee
 		slot_xml(&body, &s[i], full); shown++;
 	}
 	const int more = start - 1 + shown < total;
-	Out o = {0}; outf(&o, "<%s total=\"%d\" hint_start=\"%d\">", root, total, more ? start + shown : 0);
+	Out o = {0}; outf(&o, "<%s total=\"%d\" hint_start=\"%d\">", root, total, more ? start + shown : start + size);
 	if (body.p) out_add(&o, body.p, body.n);
 	outf(&o, "</%s>", root); free(body.p); free_slots(s, n);
 	return give(r, 200, "text/xml", &o);
@@ -251,8 +260,24 @@ static int user_xml(Out *o) {
 	        "<favouriteUserCount>0</favouriteUserCount><lolcatftwCount>%s</lolcatftwCount><heartCount>0</heartCount><photosByMeCount>0</photosByMeCount><photosWithMeCount>0</photosWithMeCount>"
 	        "<entitledSlots>9999</entitledSlots><freeSlots>9999</freeSlots><lbp1UsedSlots>0</lbp1UsedSlots>"
 	        "<lbp2EntitledSlots>9999</lbp2EntitledSlots><lbp2UsedSlots>%d</lbp2UsedSlots><lbp2FreeSlots>%d</lbp2FreeSlots><pins></pins></user>",
-	     icon, name, bio, *loc ? loc : "<x>0</x><y>0</y>", *planets ? planets : "0", hearts, queue, mine, 9999 - mine);
+	     icon, name, bio, *loc ? loc : "<x>0</x><y>0</y>", planets, hearts, queue, mine, 9999 - mine);
 	free(planets); free(icon); free(loc); free(bio); return 1;
+}
+
+/* another player: the author of a level brought here from another Thor (the settings' Community tab, a .zip). Only a
+ * name and their levels here; unknown, the game asked again for 30 s each time its earth or one of their levels opened */
+static int author_xml(Out *o, const char *who) {
+	char name[17]; me(name); if (!*who || !strcasecmp(who, name)) return user_xml(o);
+	Slot *s; const int n = load_slots(&s); int theirs = 0; char handle[64] = "";
+	for (int i = 0; i < n; i++) if (keep_by(&s[i], who)) { if (!theirs++) { char *h = field(s[i].x, "npHandle"); snprintf(handle, sizeof handle, "%s", h); free(h); } }
+	free_slots(s, n);
+	if (!theirs) return 0;
+	outf(o, "<user type=\"user\"><npHandle icon=\"\">%s</npHandle><game>3</game><biography></biography><location><x>0</x><y>0</y></location><planets></planets>"
+	        "<commentCount>0</commentCount><commentsEnabled>false</commentsEnabled><reviewCount>0</reviewCount><favouriteSlotCount>0</favouriteSlotCount>"
+	        "<favouriteUserCount>0</favouriteUserCount><lolcatftwCount>0</lolcatftwCount><heartCount>0</heartCount><photosByMeCount>0</photosByMeCount><photosWithMeCount>0</photosWithMeCount>"
+	        "<entitledSlots>%d</entitledSlots><freeSlots>0</freeSlots><lbp1UsedSlots>0</lbp1UsedSlots>"
+	        "<lbp2EntitledSlots>%d</lbp2EntitledSlots><lbp2UsedSlots>%d</lbp2UsedSlots><lbp2FreeSlots>0</lbp2FreeSlots><pins></pins></user>", handle, theirs, theirs, theirs);
+	return 1;
 }
 
 /* ---- publishing: the hashes a level names (its root, its icon, its resources) that aren't here yet */
@@ -306,8 +331,142 @@ static int stream_empty(HttpLocalReply *r) {
 	return give(r, 200, "text/xml", &o);
 }
 
+/* ---- the player's picture: np.c gives every player PSN's default avatar's address; the game downloads it before it lets a
+ * level be published (a request that never ends holds its whole request queue: the publishing earth loaded for ever,
+ * 2026-12-15). Answered here with a picture of our own (a felt face, 128x128), never Sony's */
+static const unsigned char avatar_png[] = {137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,128,0,0,0,128,8,2,0,0,0,76,92,246,156,0,0,3,137,73,68,65,84,120,218,237,157,75,110,20,65,16,68,235,26,108,88,179,225,6,172,1,99,224,0,62,131,249,24,188,224,28,248,239,35,112,11,254,43,206,96,27,240,61,92,82,73,163,86,27,166,229,234,170,201,136,232,144,114,21,37,213,200,145,217,169,121,227,170,236,244,113,247,241,217,251,23,39,123,219,71,111,182,14,94,61,57,223,127,121,250,238,249,241,219,103,135,175,159,122,105,3,75,201,214,196,46,37,91,19,187,148,108,77,236,82,178,53,177,75,201,214,196,46,37,91,19,187,148,108,77,236,82,178,53,177,75,201,214,24,196,12,98,182,198,32,102,16,179,53,6,49,131,152,173,49,136,25,196,108,141,65,204,32,102,107,12,98,6,49,91,99,16,51,136,33,45,93,126,57,188,254,121,246,231,251,201,213,215,163,139,207,7,127,127,156,254,254,118,188,94,52,136,205,93,186,171,227,107,68,131,216,221,150,230,59,206,146,6,56,16,107,235,56,126,26,128,64,172,159,227,200,105,128,0,177,205,56,142,153,134,120,16,219,176,227,183,197,229,130,88,96,225,227,164,33,12,196,194,29,7,225,134,24,16,195,41,252,145,184,8,16,67,43,252,145,40,14,98,152,133,63,18,101,65,12,185,240,71,162,32,136,225,23,254,72,148,2,49,150,194,31,137,58,32,70,84,248,67,81,4,196,232,10,127,40,210,131,24,99,225,143,68,110,16,35,45,252,161,72,12,98,212,133,63,20,89,65,76,160,255,20,145,18,196,4,10,127,40,242,129,152,76,255,41,34,25,136,201,20,254,80,100,2,49,177,254,83,68,26,16,19,43,252,161,200,1,98,146,253,167,136,28,32,38,217,127,138,200,1,98,213,127,222,131,251,247,110,199,76,203,218,238,73,0,98,213,85,246,79,167,74,64,237,137,14,98,117,15,251,26,167,74,128,236,153,69,116,16,171,235,21,147,102,129,236,153,69,116,16,107,222,43,74,128,236,153,69,116,16,171,123,174,39,205,2,217,51,139,232,32,214,240,187,202,48,64,246,204,34,58,136,213,61,215,147,102,129,236,153,69,116,16,171,123,174,39,205,2,217,51,139,232,32,86,205,156,205,123,69,167,61,209,65,108,14,250,55,252,174,210,111,79,116,16,83,253,25,110,37,162,131,152,234,207,112,43,17,29,196,84,11,127,37,162,131,152,118,255,201,34,58,136,105,247,159,44,162,131,152,118,255,201,34,58,136,105,247,159,230,87,139,187,252,71,76,184,255,112,28,77,20,238,63,28,71,19,133,251,15,199,209,196,174,70,236,60,122,184,62,186,126,58,205,209,196,182,165,55,105,250,255,2,255,166,70,175,163,137,13,75,175,218,253,18,224,55,53,58,222,17,107,85,122,51,19,0,126,69,32,225,79,124,155,153,128,86,207,34,229,29,49,153,239,63,172,119,196,124,40,58,126,88,135,0,13,112,15,235,16,232,63,244,195,58,168,251,143,200,176,14,210,254,163,51,172,131,180,255,72,77,77,164,235,63,130,83,19,137,250,143,236,212,68,138,254,35,62,53,17,188,255,44,98,124,61,108,255,89,208,248,122,249,19,87,4,227,235,161,250,207,114,199,215,135,167,193,239,17,219,90,218,192,110,208,247,136,169,206,198,37,123,143,152,198,52,80,250,247,136,49,206,63,228,123,143,216,175,79,31,112,98,89,239,17,131,178,62,54,13,1,32,6,235,126,9,113,16,3,119,191,132,44,136,81,184,95,66,16,196,136,220,47,33,5,98,116,238,151,16,1,49,82,247,75,40,128,24,117,2,232,65,140,218,253,13,192,65,95,16,19,112,191,55,28,244,5,49,153,4,176,130,152,76,2,88,65,76,38,1,172,32,38,147,0,86,16,147,73,0,43,136,201,36,128,21,196,100,18,192,10,98,50,9,48,136,25,196,12,98,6,49,131,152,65,204,32,102,16,51,136,25,196,12,98,6,49,131,152,65,204,32,102,16,51,136,25,196,12,98,244,32,118,3,94,159,244,150,82,92,178,6,0,0,0,0,73,69,78,68,174,66,96,130};
+static int avatar_server(const char *method, const char *path, const char *headers, const void *body, size_t blen, HttpLocalReply *r) {
+	(void)method; (void)path; (void)headers; (void)body; (void)blen;
+	Out o = {0}; out_add(&o, (const char *)avatar_png, sizeof avatar_png); return give(r, 200, "image/png", &o);
+}
+
 static pthread_mutex_t lbp_lock = PTHREAD_MUTEX_INITIALIZER;
 static int serve(const char *method, const char *path, const void *body, size_t blen, HttpLocalReply *r);
+/* ---- playing together on one Wi-Fi: /match. The game keeps the server told of its room (CreateRoom, UpdatePlayersInRoom,
+ * UpdateMyPlayerData) and asks it for one to join (FindBestRoom, "Dive In"). Each copy says every 2 s, by UDP broadcast
+ * on port 36583, who its player is and the room it hosts; FindBestRoom answers with a room heard of in the last 8 s (as
+ * the community servers do: its players, the host first, then the one asking, and its level) and the game then reaches
+ * the host's copy itself (NpSignaling, runtime/net/np.c, to the address heard here). Our own format, nothing of Sony's:
+ *   "LBPR 1\n<player>\n<room state>\n<slot type> <slot id>\n<player>,<player>...\n" (no room: an empty players line) */
+enum { LAN_PORT = 36583, LAN_ROOMS = 16 };
+typedef struct { char host[17]; char players[4][17]; int np, state, st, sid; uint32_t ip; time_t seen; } LanRoom;
+static LanRoom mine, heard[LAN_ROOMS];
+static pthread_mutex_t lan_lock = PTHREAD_MUTEX_INITIALIZER;
+static int lan_sock = -1;
+void np_sig_known_peer(const char *who, uint32_t ip);   /* (runtime/net/np.c) */
+/* a JSON-ish field of the game's command: "Key":<value>, its value's start (or 0) */
+static const char *mfield(const char *x, const char *key) { char k[40]; snprintf(k, sizeof k, "\"%s\":", key); const char *p = strstr(x, k); return p ? p + strlen(k) : 0; }
+static int mstrings(const char *v, char out[][17], int max) {   /* ["a","b"] */
+	int n = 0; if (!v || *v != '[') return 0;
+	for (const char *p = v + 1; *p && *p != ']' && n < max; ) {
+		const char *a = strchr(p, '"'); if (!a) break; const char *b = strchr(a + 1, '"'); if (!b) break;
+		snprintf(out[n++], 17, "%.*s", (int)(b - a - 1), a + 1); p = b + 1; while (*p == ',' || *p == ' ') p++;
+	}
+	return n;
+}
+static void lan_say(void) {   /* (lan_lock held) */
+	if (lan_sock < 0) return;
+	char who[17]; me(who); char b[256]; int n = snprintf(b, sizeof b, "LBPR 1\n%s\n%d\n%d %d\n", who, mine.state, mine.st, mine.sid);
+	for (int i = 0; i < mine.np && n < (int)sizeof b - 20; i++) n += snprintf(b + n, sizeof b - n, "%s%s", i ? "," : "", mine.players[i]);
+	n += snprintf(b + n, sizeof b - n, "\n");
+	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(LAN_PORT);
+	a.sin_addr.s_addr = htonl(INADDR_BROADCAST); sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
+	struct ifaddrs *ifs = 0;   /* (and each network's own broadcast address: some Wi-Fi drops 255.255.255.255) */
+	if (!getifaddrs(&ifs)) {
+		for (struct ifaddrs *f = ifs; f; f = f->ifa_next) if (f->ifa_addr && f->ifa_addr->sa_family == AF_INET && (f->ifa_flags & IFF_BROADCAST) && !(f->ifa_flags & IFF_LOOPBACK) && f->ifa_broadaddr) {
+			a.sin_addr = ((struct sockaddr_in *)f->ifa_broadaddr)->sin_addr; sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
+		}
+		freeifaddrs(ifs);
+	}
+	/* and straight to each copy heard of lately: Wi-Fi often loses broadcasts one way (a Mac heard nothing from a Thor
+	 * that heard it, 2026-12-15), and one side hearing the other is then enough */
+	const time_t now = time(0);
+	for (int i = 0; i < LAN_ROOMS; i++) if (heard[i].seen && now - heard[i].seen < 30 && heard[i].ip) {
+		a.sin_addr.s_addr = heard[i].ip; sendto(lan_sock, b, (size_t)n, 0, (struct sockaddr *)&a, sizeof a);
+	}
+}
+static void *lan_main(void *arg) {
+	(void)arg; char b[300]; time_t said = 0;
+	for (;;) {
+		struct timeval tv = {0, 250000}; fd_set fs; FD_ZERO(&fs); FD_SET(lan_sock, &fs);
+		if (select(lan_sock + 1, &fs, 0, 0, &tv) > 0) {
+			struct sockaddr_in from; socklen_t l = sizeof from;
+			const int n = (int)recvfrom(lan_sock, b, sizeof b - 1, 0, (struct sockaddr *)&from, &l);
+			char who[17]; me(who);
+			if (n > 7 && !memcmp(b, "LBPR 1\n", 7)) {
+				b[n] = 0; char *line[5] = {0}; int k = 0; for (char *p = b + 7; k < 5 && p && *p; ) { line[k++] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
+				if (k >= 4 && *line[0] && strncmp(line[0], who, 16)) {
+					np_sig_known_peer(line[0], from.sin_addr.s_addr);
+					pthread_mutex_lock(&lan_lock);
+					int i; for (i = 0; i < LAN_ROOMS; i++) if (heard[i].seen && !strncmp(heard[i].host, line[0], 16)) break;
+					if (i == LAN_ROOMS) { i = 0; for (int j = 1; j < LAN_ROOMS; j++) if (heard[j].seen < heard[i].seen) i = j; }
+					LanRoom *h = &heard[i]; const int fresh = !h->seen || strncmp(h->host, line[0], 16); memset(h, 0, sizeof *h);
+					snprintf(h->host, sizeof h->host, "%.16s", line[0]); h->state = atoi(line[1]); sscanf(line[2], "%d %d", &h->st, &h->sid); h->ip = from.sin_addr.s_addr; h->seen = time(0);
+					for (char *p = line[3]; p && *p && h->np < 4; ) { char *e = strchr(p, ','); if (e) *e = 0; snprintf(h->players[h->np++], 17, "%.16s", p); p = e ? e + 1 : 0; }
+					pthread_mutex_unlock(&lan_lock);
+					if (fresh) { fprintf(stderr, "    lbp server: %s heard of on this network (%s)%s\n", line[0], inet_ntoa(from.sin_addr), h->np ? ", in a room" : ""); pthread_mutex_lock(&lan_lock); lan_say(); pthread_mutex_unlock(&lan_lock); }   /* (it hears of this one at once) */
+				}
+			}
+		}
+		if (time(0) != said && time(0) % 2 == 0) { said = time(0); pthread_mutex_lock(&lan_lock); lan_say(); pthread_mutex_unlock(&lan_lock); }
+	}
+	return 0;
+}
+static void lan_start(void) {
+	if (lan_sock >= 0 || !net_online()) return;
+	const int s = (int)socket(AF_INET, SOCK_DGRAM, 0); if (s < 0) return;
+	int on = 1; setsockopt(s, SOL_SOCKET, SO_BROADCAST, &on, sizeof on); setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(LAN_PORT); a.sin_addr.s_addr = htonl(INADDR_ANY);
+	if (bind(s, (struct sockaddr *)&a, sizeof a)) { fprintf(stderr, "    lbp server: port %d taken: no play on this network\n", LAN_PORT); close(s); return; }
+	lan_sock = s; pthread_t t; pthread_create(&t, 0, lan_main, 0); pthread_detach(t);
+}
+static int match(const void *body, size_t blen, HttpLocalReply *r) {
+	static const char ok[] = "[{\"StatusCode\":200}]";
+	char *x = strndup(body ? body : "", blen); char who[17]; me(who);
+	pthread_mutex_lock(&lan_lock); lan_start();
+	if (getenv("RECOMP_LBP_SERVER_LOG")) fprintf(stderr, "    lbp server: match %s\n", x);
+	const char *slot = mfield(x, "Slots"); if (!slot) slot = mfield(x, "Slot");
+	int st = -1, sid = 0; if (slot) { const char *p = slot; while (*p == '[') p++; sscanf(p, "%d,%d", &st, &sid); }
+	const char *rs = mfield(x, "RoomState");
+	if (!strncmp(x, "[CreateRoom,", 12) || !strncmp(x, "[UpdatePlayersInRoom,", 21)) {
+		char pl[4][17]; const int n = mstrings(mfield(x, "Players"), pl, 4);
+		if (n) { mine.np = n; memcpy(mine.players, pl, sizeof pl); }
+		if (x[1] == 'C') { if (st >= 0) { mine.st = st; mine.sid = sid; } if (rs) mine.state = atoi(rs); }
+		lan_say();
+	} else if (!strncmp(x, "[UpdateMyPlayerData,", 20)) {
+		if (rs) mine.state = atoi(rs); if (st >= 0) { mine.st = st; mine.sid = sid; }
+		if (!mine.np) { mine.np = 1; snprintf(mine.players[0], 17, "%s", who); }
+	} else if (!strncmp(x, "[FindBestRoom,", 14)) {
+		const time_t now = time(0); int best = -1, score = -1;
+		for (int i = 0; i < LAN_ROOMS; i++) {
+			const LanRoom *h = &heard[i];
+			if (!h->seen || now - h->seen > 8 || !h->np || h->np >= 4 || strncmp(h->players[0], h->host, 16)) continue;   /* (its copy's own room) */
+			int in = 0; for (int k = 0; k < h->np; k++) in |= !strncmp(h->players[k], who, 16);
+			if (in) continue;
+			const int sc = (h->state == 1 || h->state == 4) * 2 + 1;
+			if (sc > score) { score = sc; best = i; }
+		}
+		if (best >= 0) {
+			const LanRoom *h = &heard[best]; Out o = {0};
+			outf(&o, "[{\"StatusCode\":200},{\"Players\":[");
+			for (int k = 0; k < h->np; k++) outf(&o, "{\"PlayerId\":\"%s\",\"matching_res\":0},", h->players[k]);
+			outf(&o, "{\"PlayerId\":\"%s\",\"matching_res\":1}],\"Slots\":[[%d,%d]]}]", who, h->st ? h->st : 5, h->sid);   /* (5: the pod) */
+			np_sig_known_peer(h->host, h->ip);
+			fprintf(stderr, "    lbp server: Dive In: %s's room\n", h->host);
+			pthread_mutex_unlock(&lan_lock); free(x); return give(r, 200, "text/plain", &o);
+		}
+		pthread_mutex_unlock(&lan_lock); free(x); return give_text(r, 404, "text/plain", "");
+	}
+	pthread_mutex_unlock(&lan_lock); free(x);
+	return give_text(r, 200, "text/plain", ok);
+}
+
+static int lan_players(void) {   /* "N players online": this one and those heard of on the network in the last 8 s */
+	int n = 1; const time_t now = time(0); pthread_mutex_lock(&lan_lock);
+	for (int i = 0; i < LAN_ROOMS; i++) if (heard[i].seen && now - heard[i].seen <= 8) n++;
+	pthread_mutex_unlock(&lan_lock); return n;
+}
+
 static int lbp_server(const char *method, const char *path, const char *headers, const void *body, size_t blen, HttpLocalReply *r) {
 	static int seq; mkdirs();
 	if (getenv("RECOMP_LBP_SERVER_LOG")) {
@@ -345,17 +504,22 @@ static int serve(const char *method, const char *path, const void *body, size_t 
 	if (IS("/filter")) { Out o = {0}; if (body && blen) out_add(&o, body, blen); return give(r, 200, "text/plain", &o); }
 	if (IS("/showModeratedSlots")) return give_text(r, 200, "text/xml", "<SlotIds></SlotIds>");
 	if (IS("/showModerated")) return give_text(r, 200, "text/xml", "<resources></resources>");
-	if (IS("/playersInPodCount") || IS("/totalPlayerCount")) return give_text(r, 200, "text/plain", "1");
+	if (IS("/playersInPodCount")) return give_text(r, 200, "text/plain", "1");
+	if (IS("/totalPlayerCount")) { char b[16]; snprintf(b, sizeof b, "%d", lan_players()); return give_text(r, 200, "text/plain", b); }
 	if (IS("/planetStats")) {
 		Slot *s; const int n = load_slots(&s); int top = 0; for (int i = 0; i < n; i++) if (s[i].id > top) top = s[i].id; free_slots(s, n);
 		char b[160]; if (IS("/planetStats/highestSlotId")) snprintf(b, sizeof b, "%d", top); else if (IS("/planetStats/totalLevelCount")) snprintf(b, sizeof b, "%d", n);
 		else snprintf(b, sizeof b, "<planetStats><totalSlotCount>%d</totalSlotCount><mmPicksCount>0</mmPicksCount></planetStats>", n);
 		return give_text(r, 200, IS("/planetStats/") ? "text/plain" : "text/xml", b);
 	}
-	if (IS("/match")) return give_text(r, 200, "text/plain", "[{\"StatusCode\":200}]");
+	if (IS("/match")) return match(body, blen, r);
 	/* the player */
-	if (IS("/user/")) { char who[64]; snprintf(who, sizeof who, "%.*s", (int)strcspn(path + 6, "?"), path + 6); if (strcasecmp(who, name)) return 0; Out o = {0}; user_xml(&o); return give(r, 200, "text/xml", &o); }
-	if (IS("/users")) { Out o = {0}; out_add(&o, "<users>", 7); char u[64]; qstr(path, "u", u, sizeof u); if (!strcasecmp(u, name) || strstr(path, name)) user_xml(&o); out_add(&o, "</users>", 8); return give(r, 200, "text/xml", &o); }
+	if (IS("/user/")) { char who[64]; snprintf(who, sizeof who, "%.*s", (int)strcspn(path + 6, "?"), path + 6); Out o = {0}; if (!author_xml(&o, who)) { free(o.p); return 0; } return give(r, 200, "text/xml", &o); }
+	if (IS("/users")) {   /* (?u=a&u=b...: each one) */
+		Out o = {0}; out_add(&o, "<users>", 7);
+		for (const char *q = strchr(path, '?'); q; q = strchr(q + 1, '&')) if (!strncmp(q + 1, "u=", 2)) { char u[64]; snprintf(u, sizeof u, "%.*s", (int)strcspn(q + 3, "&"), q + 3); author_xml(&o, u); }
+		out_add(&o, "</users>", 8); return give(r, 200, "text/xml", &o);
+	}
 	if (IS("/updateUser")) { profile_update(body, blen); return give_text(r, 200, "text/plain", ""); }
 	if (IS("/myFriends")) return give_text(r, 200, "text/xml", "<myFriends total=\"0\" hint_start=\"0\"></myFriends>");
 	if (IS("/favouriteUsers/")) return give_text(r, 200, "text/xml", "<favouriteUsers total=\"0\" hint_start=\"0\"></favouriteUsers>");

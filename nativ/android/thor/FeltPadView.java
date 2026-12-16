@@ -38,7 +38,7 @@ public class FeltPadView extends View {
     private boolean drawer, welcome, btnPressed;
     private int drawerPress = -1;
     private final RectF[] tags = new RectF[5];   /* the settings, a row each */
-    private final RectF[] tabs = {new RectF(), new RectF(), new RectF()};   /* ... the settings' tabs: General, Picture, Help */
+    private final RectF[] tabs = {new RectF(), new RectF(), new RectF(), new RectF()};   /* ... the settings' tabs: General, Picture, Community, Help */
     private final RectF tabBar = new RectF();
     private float touchX;
     private final RectF[] helps = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};   /* the Help page's cards */
@@ -57,8 +57,10 @@ public class FeltPadView extends View {
     private static String adjusting; private static float[] adjF; private static boolean adjNew;
     /* The system's pickers (a picture, a level, the report) open on the top screen, the app leaves the front and this screen
      * is made again when it's back: the page it was on, opened again there, and what the picker came to told to the new one */
-    private static int reopen = -1, reopenEntry;
-    private void remember() { reopen = page; reopenEntry = entry; }
+    private static int reopen = -1, reopenEntry, reopenTab;
+    private void remember() { reopen = page; reopenEntry = entry; reopenTab = tab; }
+    /* the levels on this Thor: the settings' Community tab (its own page, PAGE_COMMUNITY, isn't opened by a button any more) */
+    private boolean community() { return page == PAGE_COMMUNITY || page == 0 && tab == 2; }
     private float[] boardFrame = {1, .5f, .5f, 0};
     private float cogHue, cogTone = .5f;
     private int slide;   /* the colour's rainbow (1) or its light (2) under the finger */
@@ -322,7 +324,7 @@ public class FeltPadView extends View {
             row(c, 1, tr(Lang.SHARP), tr(Lang.SHARP_NOTE), sharpName(), -1);
             row(c, 2, tr(Lang.SMOOTH), tr(Lang.SMOOTH_NOTE), null, ThorBridge.getInt("frame_gen", 0));
             row(c, 3, tr(Lang.FPS), tr(Lang.FPS_NOTE), null, ThorBridge.fps() ? 1 : 0);
-        } else if (page == PAGE_COMMUNITY) {   /* the levels on this Thor: import one, export each */
+        } else if (community()) {   /* the levels on this Thor: import one, export each */
             row(c, 0, tr(Lang.IMPORT_LEVEL), levelsSaid != null ? levelsSaid : tr(Lang.IMPORT_NOTE), tr(Lang.CHOOSE_PIC), -1);
             if (levels.isEmpty()) {
                 k.text.setTextAlign(android.graphics.Paint.Align.CENTER); k.text.setColor(Craft.LABEL); k.fit(tr(Lang.NO_LEVELS), 16 * k.dp, tags[1].width() - 24 * k.dp);
@@ -400,8 +402,8 @@ public class FeltPadView extends View {
         c.drawText(tr(TAB_NAMES[i]), b.centerX(), k.middle(b.centerY()), k.text);
     }
     private static final int RESTART = 100, TAB = 200, ASK_YES = 300, ASK_NO = 301;
-    private static final int[] TAB_NAMES = {Lang.TAB_GENERAL, Lang.TAB_PICTURE, Lang.TAB_HELP};
-    private static final int[] ROWS = {5, 4, 0};   /* (how many rows each tab has) */
+    private static final int[] TAB_NAMES = {Lang.TAB_GENERAL, Lang.TAB_PICTURE, Lang.COMMUNITY, Lang.TAB_HELP};
+    private static final int[] ROWS = {5, 4, 0, 0};   /* (how many rows each tab has) */
     /* the themes, in the order they are offered */
     private static final int[] THEMES = {Craft.THEME_ADAPTIVE, Craft.THEME_PIANO, Craft.THEME_WHITE};
     private static int themeAt(int t) { for (int i = 0; i < THEMES.length; i++) if (THEMES[i] == t) return i; return 0; }
@@ -491,17 +493,17 @@ public class FeltPadView extends View {
         if (page == PAGE_ADJUST) return adjustTouch(e, a);
         if (page == PAGE_COLOR && colorTouch(e, a, x, y)) { invalidate(); return true; }
         RectF[] rows = page == PAGE_LANG ? langs : tags;
-        int hit = -1; for (int i = 0; i < (page == PAGE_LANG ? rows.length : page == PAGE_LOOK ? 5 : page == PAGE_TWEAKS ? 5 : page == PAGE_COLOR ? 0 : page == PAGE_COMMUNITY ? 1 + Math.min(levelRows(), Math.max(0, levels.size() - levelsAt)) + (levels.size() > 4 ? 1 : 0) : ROWS[tab]); i++) if (rows[i].contains(x, y)) hit = i;   /* (the Help cards aren't buttons) */
+        int hit = -1; for (int i = 0; i < (page == PAGE_LANG ? rows.length : page == PAGE_LOOK ? 5 : page == PAGE_TWEAKS ? 5 : page == PAGE_COLOR ? 0 : community() ? 1 + Math.min(levelRows(), Math.max(0, levels.size() - levelsAt)) + (levels.size() > 4 ? 1 : 0) : ROWS[tab]); i++) if (rows[i].contains(x, y)) hit = i;   /* (the Help cards aren't buttons) */
         if (lang != started && restart.contains(x, y)) hit = RESTART;
         if (page == 0) for (int i = 0; i < tabs.length; i++) if (tabs[i].contains(x, y)) hit = TAB + i;
         if (a == MotionEvent.ACTION_DOWN) drawerPress = hit;
         else if (a == MotionEvent.ACTION_UP) {
             if (hit == RESTART && drawerPress == RESTART) restart();
-            else if (hit >= TAB && hit == drawerPress) tab = hit - TAB;
+            else if (hit >= TAB && hit == drawerPress) { tab = hit - TAB; if (community()) { levelsSaid = null; loadLevels(); } }
             else if (hit >= 0 && hit == drawerPress && page == PAGE_LANG) { lang = hit; ThorBridge.setString("game_language", Lang.KEYS[hit]); }
             else if (hit >= 0 && hit == drawerPress && page == PAGE_LOOK) chooseLook(hit);
             else if (hit >= 0 && hit == drawerPress && page == PAGE_TWEAKS) chooseTweak(hit);
-            else if (hit >= 0 && hit == drawerPress && page == PAGE_COMMUNITY) chooseLevel(hit);
+            else if (hit >= 0 && hit == drawerPress && community()) chooseLevel(hit);
             else if (hit >= 0 && hit == drawerPress) choose(hit);
             else if (hit < 0 && y > btnY - btnR * 1.3f && x > btnX - 230 * k.dp) { if (page == PAGE_COLOR) page = PAGE_LOOK; else if (page != entry) page = entry; else openDrawer(false, 0); }
             drawerPress = -1;
@@ -821,7 +823,7 @@ public class FeltPadView extends View {
         super.onAttachedToWindow(); ThorBottom.pictureChanged = pictureIn; post(menuPoll); if (theme == Craft.THEME_ADAPTIVE) post(lookUp);
         if (ThorBottom.levelsChanged != null) ThorBottom.levelsChanged = levelsBack;
         if (ThorBottom.reportDone != null) ThorBottom.reportDone = reportBack;
-        if (reopen >= 0) { int p = reopen; reopen = -1; openDrawer(true, reopenEntry); page = p; if (p == PAGE_COMMUNITY || reopenEntry == PAGE_COMMUNITY) loadLevels(); }
+        if (reopen >= 0) { int p = reopen; reopen = -1; openDrawer(true, reopenEntry); page = p; tab = reopenTab; if (community() || reopenEntry == PAGE_COMMUNITY) loadLevels(); }
     }
     @Override protected void onDetachedFromWindow() { if (ThorBottom.pictureChanged == pictureIn) ThorBottom.pictureChanged = null; removeCallbacks(menuPoll); removeCallbacks(lookUp); super.onDetachedFromWindow(); }
 

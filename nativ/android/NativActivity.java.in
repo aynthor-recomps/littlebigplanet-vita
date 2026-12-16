@@ -30,6 +30,7 @@ import org.libsdl.app.SDLActivity;
  * (fs/app0) is the player's, beside them in the app's external files folder.
  */
 public class NativActivity extends SDLActivity {
+    private static android.net.wifi.WifiManager.MulticastLock lanLock;   // (held while the game runs: other Thors on the same Wi-Fi)
     private static final String TAG = "Nativ";
     private static final String BASE = "@BASE@";
     private static final String ENTRY = "@ENTRY@";
@@ -468,6 +469,11 @@ public class NativActivity extends SDLActivity {
         // the Community answered on this Thor (packs' server.c) and other Thors on the same Wi-Fi: never the internet
         // (no DHT, no relays), no PSN shown; a test's files/env.txt still decides
         put("RECOMP_ONLINE", "1"); put("RECOMP_ONLINE_NO_DHT", "1"); put("RECOMP_ONLINE_OVERLAY", "0");
+        // the other Thors' rooms come as broadcasts (packs' server.c): Wi-Fi drops those to save power unless asked not to
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm != null && lanLock == null) { lanLock = wm.createMulticastLock("lbp-lan"); lanLock.setReferenceCounted(false); lanLock.acquire(); }
+        } catch (Exception ignored) {}
         put("RECOMP_THOR_TIER", org.projectnativ.thor.ThorBottom.lite() ? "lite" : "full");   // the first start's resolution (gfx_gpu.c)
         // the shader cache and the recorded recipes are resolved relative to the process's working directory, which on
         // Android is "/" (there is no chdir): mkdir("shader_cache") fails there and the port silently falls back to

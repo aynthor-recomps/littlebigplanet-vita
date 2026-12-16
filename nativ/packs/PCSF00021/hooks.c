@@ -2,16 +2,20 @@
  * (thor_skip): films end as they start and cutscenes are cancelled, through the game's own ways out of them. The addresses
  * are the 1.22 update's (pack.toml's HOOKS and IHOOKS for that version). */
 #include "hooks.h"
+#include <unistd.h>   /* (unlink: the teleport test's command file) */
 int net_online(void);
 
 #ifdef RECOMP_GAMEPACK   /* (the game's code is a library of its own: by address) */
 #define GAME_FN(a) static void fn_##a(Cpu *c) { GuestFn f = recomp_lookup(0x##a##u); if (f) f(c); }
-GAME_FN(813f1202) GAME_FN(81075f8a) GAME_FN(811603d2) GAME_FN(8118621a)
+GAME_FN(813f1202) GAME_FN(81075f8a) GAME_FN(811603d2) GAME_FN(8118621a) GAME_FN(81428e6a) GAME_FN(81428f08) GAME_FN(810751e4)
 #else
 void fn_813f1202(Cpu *c);   /* the cutscene camera's own cancel, what its skip button calls (r0 the camera manager) */
 void fn_81075f8a(Cpu *c);   /* a cutscene level's "skip" (it asks first whether one is playing) */
 void fn_811603d2(Cpu *c);   /* where the game's player state is kept */
 void fn_8118621a(Cpu *c);   /* the script's SetLevelUnlocked: (the game, &slot id) */
+void fn_81428e6a(Cpu *c);   /* a Thing's world matrix (r0 the Thing) into d0-d7: the script's GetWorldPosition */
+void fn_81428f08(Cpu *c);   /* a Thing moved to the world matrix in d0-d7 (r0 the Thing): the script's SetWorldPosition */
+void fn_810751e4(Cpu *c);   /* a player number's Sackboy Thing (the script's GetYellowheadFromPlayerNumber), 0 for none */
 #endif
 
 const char *host_path_str(const char *p, char *buf, size_t n);   /* (io.c) */
@@ -226,6 +230,52 @@ static void lbp_gravity(void) {
 	gx += (tx - gx) * e; gy += (ty - gy) * e;
 	wrf(w + 0x1c, gx); wrf(w + 0x20, gy);
 }
+
+/*
+ * Test only (RECOMP_LBP_TP=<command file>, nothing without it): Sackboy put anywhere, to cross a whole level without playing
+ * it -- fps, sound and pictures checked everywhere. The file, read once a frame and then deleted, holds one command:
+ *   where          the player's position to the log ("lbp: tp at x y z")
+ *   go X Y         to that point (z, the layer, kept)        step DX DY   that far from where he is
+ *   hold           kept where he is now, every frame (no falling: "step" then moves him like a flying camera)
+ *   free           let go
+ * The game's players: the game object (0x818ff2ec) +0x1d8, +0x1dc of them, 0x870 bytes each, the player number at +0xd4
+ * (fn_8117dfdc); that number's Sackboy is the game's own GetYellowheadFromPlayerNumber (fn_810751e4). Its position: the game's own GetWorldPosition / SetWorldPosition (fn_81428e6a /
+ * fn_81428f08: a 4x4 matrix in d0-d7, the translation in s12-s14).
+ */
+static uint32_t tp_thing(Cpu *c) {
+	const uint32_t g = RD32(0x818ff2ecu); if (!g) return 0;
+	const uint32_t rec = RD32(g + 0x1d8); if (!rec || !RD32(g + 0x1dc)) return 0;
+	Cpu k = *c; c->r[0] = RD32(rec + 0xd4); fn_810751e4(c); const uint32_t t = c->r[0], stop = c->stop; *c = k; c->stop = stop;
+	return t && RD32(t + 0x28) ? t : 0;   /* (a Thing with a position) */
+}
+static int tp_get(Cpu *c, uint32_t t, uint64_t m[8]) {
+	Cpu k = *c; c->r[0] = t; fn_81428e6a(c); memcpy(m, c->vfp.d, 64); const uint32_t stop = c->stop; *c = k; c->stop = stop;
+	return 1;
+}
+static void tp_set(Cpu *c, uint32_t t, const uint64_t m[8]) {
+	Cpu k = *c; c->r[0] = t; memcpy(c->vfp.d, m, 64); fn_81428f08(c); const uint32_t stop = c->stop; *c = k; c->stop = stop;
+}
+
+static void lbp_teleport(Cpu *c) {
+	static const char *file; static int init; if (!init) { init = 1; file = getenv("RECOMP_LBP_TP"); }
+	if (!file) return;
+	static uint64_t last; const uint64_t now = display_frames(); if (now == last) return; last = now;
+	static int hold; static float hx, hy;
+	char cmd[96] = {0}; FILE *f = fopen(file, "r");
+	if (f) { if (!fgets(cmd, sizeof cmd, f)) cmd[0] = 0; fclose(f); unlink(file); }
+	if (!cmd[0] && !hold) return;
+	const uint32_t t = tp_thing(c);
+	if (!t) { if (cmd[0]) fprintf(stderr, "    lbp: tp: no player in a level now (%s)\n", cmd); return; }
+	uint64_t m[8]; tp_get(c, t, m); float *v = (float *)m;   /* v[12..14]: x y z */
+	float a = 0, b = 0;
+	if (!strncmp(cmd, "where", 5)) fprintf(stderr, "    lbp: tp at %.1f %.1f %.1f\n", v[12], v[13], v[14]);
+	else if (sscanf(cmd, "go %f %f", &a, &b) == 2) { v[12] = a; v[13] = b; hx = a; hy = b; tp_set(c, t, m); fprintf(stderr, "    lbp: tp went to %.1f %.1f\n", a, b); }
+	else if (sscanf(cmd, "step %f %f", &a, &b) == 2) { const float x = (hold ? hx : v[12]) + a, y = (hold ? hy : v[13]) + b; v[12] = hx = x; v[13] = hy = y; tp_set(c, t, m); fprintf(stderr, "    lbp: tp stepped to %.1f %.1f\n", x, y); }
+	else if (!strncmp(cmd, "hold", 4)) { hold = 1; hx = v[12]; hy = v[13]; fprintf(stderr, "    lbp: tp holding at %.1f %.1f\n", hx, hy); }
+	else if (!strncmp(cmd, "free", 4)) { hold = 0; fprintf(stderr, "    lbp: tp free\n"); }
+	else if (cmd[0]) fprintf(stderr, "    lbp: tp: what is \"%s\"?\n", cmd);
+	if (hold && !cmd[0]) { v[12] = hx; v[13] = hy; tp_set(c, t, m); }
+}
 /* where the player is, for the Thor's bottom screen: the game's own answers to its scripts' CurrentLevelIsOurPod
  * (fn_81075c9c) and GetPodComputerInUse (fn_813b7096) -- two bytes of the game object at 0x818ff2ec */
 void window_thor_place_set(int p);
@@ -233,8 +283,18 @@ static void place_sync(void) {
 	const uint32_t g = RD32(0x818ff2ecu);
 	window_thor_place_set(!g ? 0 : RD8(g + 0x410) ? 2 : RD8(g + 0x3a9) ? 1 : 0);
 }
+/* Publishing (the moon -> "Publish"): before it shows the player's earth, the game's local slot search (request type 20)
+ * waits until the PS Store has said which DLC level packs are owned. There is no store here (NpCommerce2 has no session),
+ * so it waited out its own time limit, 3600 frames: two minutes of "LOADING" on the earth (2026-12-15). Its count is
+ * moved to the end, the way the game gives up by itself, so the earth comes up at once. Nothing else changes */
+static void lbp_publish_wait(void) {
+	const uint32_t jm = RD32(0x8187ba60u); if (!jm) return;
+	const uint32_t mgr = RD32(jm + 0x10); if (!mgr) return;
+	if (RD32(mgr + 0x108) == 20 && RD32(mgr + 0x104) + 1 < 0xe10) WR32(mgr + 0x104, 0xe10 - 1);
+}
+
 void recomp_hook_lbp_bubble(Cpu *c) {
-	lbp_gravity(); attract_sync(); place_sync();
+	lbp_publish_wait(); lbp_gravity(); attract_sync(); place_sync(); lbp_teleport(c);
 	unlock_levels(c);
 	uint32_t m = c->r[0], n = RD32(m + 0x608), kind = n ? RD32(m + 0xc) : 0;
 	if (n - 1 > 7 || kind < 0x818eccfcu) return;

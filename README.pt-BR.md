@@ -22,7 +22,7 @@
 
 - [Baixar](#baixar)
 - [Como instalar](#como-instalar)
-- [Novidades da 1.7](#novidades-da-17)
+- [Novidades da 1.8](#novidades-da-18)
 - [O que é melhor que num emulador](#o-que-é-melhor-que-num-emulador)
 - [Modelos do AYN Thor](#modelos-do-ayn-thor)
 - [Controles](#controles)
@@ -155,16 +155,18 @@ O Mac converte, e depois você copia o resultado para o Thor. Tenha 7 GB livres 
 > [!WARNING]
 > O jogo convertido tem código da sua cópia: não o compartilhe.
 
-## Novidades da 1.7
+## Novidades da 1.8
 
 > [!IMPORTANT]
-> Vindo da 1.5.1 ou da 1.6: só instalar por cima, não precisa converter. Da 1.2 até a 1.5: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
+> Vindo da 1.5.1, 1.6 ou 1.7: só instalar por cima, não precisa converter. Da 1.2 até a 1.5: instale por cima e **converta o jogo mais uma vez** (o app pede; mesma pasta de antes). **Seus saves continuam.**
 
-- 🌍 **O planeta Comunidade abre** (primeiro passo): o próprio Thor responde ao jogo, então o menu inteiro funciona (Minha Fila, Níveis Legais, Escolhas da Equipe, Pesquisar, Mergulhar...), com o seu perfil e o seu planeta. **Nada vai para a internet e nada da PSN aparece.** Ele aparece quando a Lua já está liberada.
-- 🎛️ **A tela de baixo como era**: três botões, com o texto à esquerda deles de volta.
-- ⏩ **Pular a intro vem desligado**: ligue em Truques se preferir.
+- 🌍 **Publique suas fases**: pela Lua, o planeta agora abre na hora (ficava em "Carregando").
+- 📦 **Troque fases por arquivo**: na tela de baixo, a engrenagem e depois a aba **Comunidade**. **Exportar** salva a fase como `.zip` em *Download*; **Importar uma fase** coloca o `.zip` de um amigo na sua Comunidade.
+- 📶 **Jogue junto no mesmo Wi-Fi** (Thor com Thor, ou com a versão de PC / Mac): os dois no jogo, um toca **Mergulhar!** (Dive In) no planeta Comunidade, o outro recebe *"wishes to join you"* e toca **Allow join**. Sem internet. O Mergulhar precisa de ao menos uma fase na sua Comunidade (publique ou importe uma).
+- 🌙 **Acabou o travamento no modo criar da Lua.**
+- 🏃 **Fases cheias mais leves**: o jogo não roda mais nos núcleos lentos do Thor.
 
-**Ainda em aberto:** publicar uma fase (o planeta fica em "Carregando"), trocar fases por arquivo, jogar junto no mesmo Wi-Fi, e a mensagem "Recent changes to your profile could not be saved" depois de jogar uma fase da Lua (o save é gravado mesmo assim). Se algo parecer errado, [conte para a gente](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
+**Ainda em aberto:** a mensagem "Recent changes to your profile could not be saved" depois de jogar uma fase da Lua (o save é gravado mesmo assim). Se algo parecer errado, [conte para a gente](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
 ## O que é melhor que num emulador
 

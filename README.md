@@ -22,7 +22,7 @@
 
 - [Download](#download)
 - [How to install](#how-to-install)
-- [New in 1.7](#new-in-17)
+- [New in 1.8](#new-in-18)
 - [What's better than an emulator](#whats-better-than-an-emulator)
 - [AYN Thor models](#ayn-thor-models)
 - [Controls](#controls)
@@ -155,16 +155,18 @@ The Mac converts, then you copy the result to the Thor. Have 7 GB free and the i
 > [!WARNING]
 > The converted game holds code from your copy: keep it to yourself.
 
-## New in 1.7
+## New in 1.8
 
 > [!IMPORTANT]
-> Coming from 1.5.1 or 1.6: just install over it, nothing to convert. From 1.2 to 1.5: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
+> Coming from 1.5.1, 1.6 or 1.7: just install over it, nothing to convert. From 1.2 to 1.5: install over it, then **convert the game once more** (the app asks; same folder as before). **Your saves stay.**
 
-- 🌍 **The Community planet opens** (first step): the Thor itself answers the game, so the whole menu works (My Queue, Cool Levels, Team Picks, Search, Dive In...), with your profile and your earth. **Nothing goes to the internet, nothing of PSN shows.** It shows once the moon is open.
-- 🎛️ **The bottom screen as it was**: three buttons, with the text on their left back.
-- ⏩ **Skip the intro is off by default**: turn it on in Tweaks if you like.
+- 🌍 **Publish your levels**: from the moon, the earth now opens at once (it stayed on "Loading").
+- 📦 **Share levels by file**: on the bottom screen, the cog, then the **Community** tab. **Export** saves a level as a `.zip` in *Download*; **Import a level** adds a friend's `.zip` to your Community.
+- 📶 **Play together on the same Wi-Fi** (Thor with Thor, or with the PC / Mac version): both in the game, one taps **Dive In!** on the Community planet, the other gets *"wishes to join you"* and taps **Allow join**. No internet. Dive In needs at least one level in your Community (publish or import one).
+- 🌙 **No more crash in the moon's create mode.**
+- 🏃 **Busy levels run smoother**: the game no longer runs on the Thor's slow cores.
 
-**Still open:** publishing a level (the earth stays on "Loading"), sharing levels by file, playing together on the same Wi-Fi, and the message "Recent changes to your profile could not be saved" after playing a moon level (the save is written anyway). If something looks or feels wrong, please [tell us](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
+**Still open:** the message "Recent changes to your profile could not be saved" after playing a moon level (the save is written anyway). If something looks or feels wrong, please [tell us](https://github.com/aynthor-recomps/littlebigplanet-vita/issues).
 
 ## What's better than an emulator
 
