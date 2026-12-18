@@ -15,7 +15,7 @@ The step-by-step guide is in the [README](../README.md#play-online). This page i
 
 ## How two games find each other
 
-- **On the same network:** each game calls out on the local network every second (UDP 36580, multicast group `239.255.86.80`), and the others answer. Nothing leaves the house.
+- **On the same network:** each game calls out on the local network every second (UDP 36580, multicast group `239.255.86.80`), and the others answer. It calls on every network the device is on (a VPN doesn't hide the home one); while nobody is connected it also says hello to each address of the home network (UDP 36581), for Wi-Fi or firewalls that block the call. Nothing leaves the house.
 - **Over the internet:** each game announces itself on the **BitTorrent DHT**, a big public directory that many programs use to find each other, under a key made from the game's ID. Then it asks the DHT who else announced there. When two games learn about each other, both send packets to each other at the same moment. That opens a door in both routers ("hole punching").
 - **A friend's address:** the game also sends packets straight to every address typed in **Friend's address**, every 2 seconds, until one answers.
 - **The router's port:** with **Open my router's port by itself** on (the default), the game asks the home router to forward its port (UPnP), while internet play is on. With the port forwarded, other games reach yours directly, even from networks where hole punching fails.

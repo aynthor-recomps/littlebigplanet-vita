@@ -313,6 +313,11 @@ static void lbp_online(void) {
 			ImGui::SetNextItemWidth(-FLT_MIN);
 			ImGui::InputTextWithHint("##peer", "203.0.113.7:36581", pb, sizeof pb, ImGuiInputTextFlags_CallbackCharFilter, [](ImGuiInputTextCallbackData *d) { const ImWchar c = d->EventChar; return (c < 128 && (isalnum((int)c) || c == '.' || c == ':' || c == ',' || c == '-')) ? 0 : 1; });
 			if (ImGui::IsItemDeactivatedAfterEdit()) { settings_set_str("online_peers", pb); settings_save(); }
+			{	/* one's own address typed there (the first PC tester did): nobody can answer, so it says so */
+				const size_t ml = strcspn(st.pub, ":"); bool own = false;
+				for (const char *q = pb; ml && *q; ) { const size_t w = strcspn(q, ", "), h = strcspn(q, ":, "); own |= h == ml && !strncmp(q, st.pub, ml); q += w; q += strspn(q, ", "); }
+				if (own) { ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(col(YELLOW))); ImGui::TextWrapped("%s", L(lbpw::FRIEND_OWN)); ImGui::PopStyleColor(); }
+			}
 		}
 		ui::rows_end();
 	}

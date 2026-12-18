@@ -275,6 +275,7 @@ static int user_xml(Out *o) {
 	free(planets); free(icon); free(loc); free(bio); return 1;
 }
 
+static int lan_known(const char *who, char handle[64]);   /* a player heard of on the network this session: their name as they write it */
 /* another player: the author of a level brought here from another Thor (the settings' Community tab, a .zip). Only a
  * name and their levels here; unknown, the game asked again for 30 s each time its earth or one of their levels opened */
 static int author_xml(Out *o, const char *who) {
@@ -282,7 +283,7 @@ static int author_xml(Out *o, const char *who) {
 	Slot *s; const int n = load_slots(&s); int theirs = 0; char handle[64] = "";
 	for (int i = 0; i < n; i++) if (keep_by(&s[i], who)) { if (!theirs++) { char *h = field(s[i].x, "npHandle"); snprintf(handle, sizeof handle, "%s", h); free(h); } }
 	free_slots(s, n);
-	if (!theirs) return 0;
+	if (!theirs && !lan_known(who, handle)) return 0;   /* (someone met on the network: asked for when the two join; a 404 was asked again and again) */
 	outf(o, "<user type=\"user\"><npHandle icon=\"\">%s</npHandle><game>3</game><biography></biography><location><x>0</x><y>0</y></location><planets></planets>"
 	        "<commentCount>0</commentCount><commentsEnabled>false</commentsEnabled><reviewCount>0</reviewCount><favouriteSlotCount>0</favouriteSlotCount>"
 	        "<favouriteUserCount>0</favouriteUserCount><lolcatftwCount>0</lolcatftwCount><heartCount>0</heartCount><photosByMeCount>0</photosByMeCount><photosWithMeCount>0</photosWithMeCount>"
@@ -517,10 +518,38 @@ static int match(const void *body, size_t blen, HttpLocalReply *r) {
 	return give_text(r, 200, "text/plain", ok);
 }
 
+static int lan_known(const char *who, char handle[64]) {
+	int hit = 0; pthread_mutex_lock(&lan_lock);
+	for (int i = 0; i < LAN_ROOMS && !hit; i++) if (heard[i].seen && !strcasecmp(heard[i].host, who)) { hit = 1; snprintf(handle, 64, "%s", heard[i].host); }
+	pthread_mutex_unlock(&lan_lock); return hit;
+}
 static int lan_players(void) {   /* "N players online": this one and those heard of on the network in the last 8 s */
 	int n = 1; const time_t now = time(0); pthread_mutex_lock(&lan_lock);
 	for (int i = 0; i < LAN_ROOMS; i++) if (heard[i].seen && now - heard[i].seen <= 8) n++;
 	pthread_mutex_unlock(&lan_lock); return n;
+}
+
+/* Dive In asks for a page of levels first (/slots/lbp2cool?...&players=<n>&move=<b>) and gives up on an empty one ("Could not
+ * play any of these levels because they are all locked!") before it ever asks for a room: a player with no level in their
+ * Community could not join a friend. With a friend's room to join and no level here, that one list gets a stand-in, so that
+ * the game goes on to FindBestRoom. It is in no other list, and is never kept. */
+enum { DIVE_ID = 2000000001 };
+static int dive_room(void) {   /* a room FindBestRoom could answer with now */
+	int hit = 0; const time_t now = time(0); char code[17]; room_code(code); pthread_mutex_lock(&lan_lock);
+	for (int i = 0; i < LAN_ROOMS && !hit; i++) { const LanRoom *h = &heard[i]; hit = h->seen && now - h->seen <= 8 && h->np && h->np < 4 && !strncmp(h->players[0], h->host, 16) && !strncmp(h->code, code, 16); }
+	pthread_mutex_unlock(&lan_lock); return hit;
+}
+static int dive_list(HttpLocalReply *r) {   /* 0: the usual answer */
+	Slot *s; const int n = load_slots(&s); free_slots(s, n);
+	if (n || !dive_room()) return 0;
+	char name[17]; me(name); Out o = {0}, x = {0};
+	outf(&x, "<slot type=\"user\"><name>Dive In</name><icon></icon><rootLevel>0000000000000000000000000000000000000000</rootLevel><description></description>"
+		"<location><x>0</x><y>0</y></location><npHandle>%s</npHandle><leveltype></leveltype><minPlayers>1</minPlayers><maxPlayers>4</maxPlayers>"
+		"<initiallyLocked>false</initiallyLocked><isSubLevel>false</isSubLevel><shareable>0</shareable><moveRequired>false</moveRequired></slot>", name);
+	const Slot one = { DIVE_ID, x.p, 0 };
+	outf(&o, "<slots total=\"1\" hint_start=\"2\">"); slot_xml(&o, &one, 0); outf(&o, "</slots>"); free(x.p);
+	fprintf(stderr, "    lbp server: Dive In with no level in this Community: a stand-in, a friend's room is there\n");
+	return give(r, 200, "text/xml", &o);
 }
 
 static int lbp_server(const char *method, const char *path, const char *headers, const void *body, size_t blen, HttpLocalReply *r) {
@@ -602,6 +631,7 @@ static int serve(const char *method, const char *path, const void *body, size_t 
 	if (IS("/slots/lolcatftw/")) return list_reply(r, path, "slots", keep_listed, "queue.txt", 0);
 	if (IS("/favouriteSlots/")) return list_reply(r, path, "favouriteSlots", keep_listed, "hearted.txt", 0);
 	if (IS("/slots/developer") || IS("/slots/busiest") || IS("/slots/mmpicks") || IS("/slots/like/")) return list_reply(r, path, "slots", keep_none, 0, 0);
+	if (IS("/slots/lbp2cool") && strstr(path, "&players=") && strstr(path, "&move=") && qint(path, "pageStart", 1) == 1 && dive_list(r)) return 1;
 	if (IS("/slots")) return list_reply(r, path, "slots", 0, 0, 0);   /* (newest, cool, lucky dip, thumbs, hearted, plays, tag: every level here) */
 	if (IS("/s/developer/")) {   /* a story level: nobody else's plays or hearts here */
 		Out o = {0}; outf(&o, "<slot type=\"developer\"><id>%d</id><playerCount>0</playerCount><heartCount>0</heartCount><playCount>0</playCount>"

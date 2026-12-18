@@ -470,7 +470,7 @@ index aa2039a..4d1561f 100644
      r = subprocess.run(link)
      if r.returncode: return r.returncode
 diff --git a/runtime/core/apputil.c b/runtime/core/apputil.c
-index 2d855c3..8238979 100644
+index 2d855c3..4e27505 100644
 --- a/runtime/core/apputil.c
 +++ b/runtime/core/apputil.c
 @@ -54,9 +54,21 @@ static void h_net_dlg_result(Cpu *c) {
@@ -495,7 +495,32 @@ index 2d855c3..8238979 100644
  	RET(0);
  }
  static void h_is_game(Cpu *c) { RET(1); }
-@@ -161,7 +173,8 @@ static void h_save_data_remove(Cpu *c) {   /* (slot, SceAppUtilSaveDataRemoveIte
+@@ -138,6 +150,7 @@ static void h_save_slot_set_param(Cpu *c) { RET(slot_write(A0, A1) == 0 ? 0 : 0x
+  * file: path +0, buf +4, size +8, offset +16 (64-bit), mode +24; 64 bytes each */
+ static void h_save_data_save(Cpu *c) {
+ 	char dir[1024]; snprintf(dir, sizeof dir, "%s/savedata0", fs_root()); mkdir(dir, 0755);
++	int failed = 0;   /* (a disk that is full, a file that can't be written: the game is told, so that it doesn't take the save for a good one) */
+ 	for (uint32_t i = 0; i < A2; i++) {
+ 		uint32_t f = A1 + 64 * i, path = RD32(f), buf = RD32(f + 4), size = RD32(f + 8), mode = RD32(f + 24);
+ 		uint64_t off = RD64(f + 16);
+@@ -148,11 +161,13 @@ static void h_save_data_save(Cpu *c) {
+ 		for (char *q = hp + strlen(dir) + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(hp, 0755); *q = '/'; }
+ 		if (mode == 2) { mkdir(hp, 0755); continue; }   /* a directory */
+ 		int fd = open(hp, O_WRONLY | O_CREAT | (mode == 1 ? O_TRUNC : 0), 0644);
+-		if (fd < 0) { fprintf(stderr, "    save %s (mode %u, %u bytes): host open failed: %s\n", path ? (char *)G(path) : "", mode, size, strerror(errno)); continue; }
+-		if (buf && size) { gwatch_read_open(buf, size); pwrite(fd, G(buf), size, (off_t)off); }
+-		close(fd);
++		if (fd < 0) { fprintf(stderr, "    save %s (mode %u, %u bytes): host open failed: %s\n", path ? (char *)G(path) : "", mode, size, strerror(errno)); failed = 1; continue; }
++		ssize_t put = 0; if (buf && size) { gwatch_read_open(buf, size); put = pwrite(fd, G(buf), size, (off_t)off); }
++		const int e = errno, shut = close(fd);
++		if ((buf && size && put != (ssize_t)size) || shut) { failed = 1; fprintf(stderr, "    save %s: only %lld of %u bytes written: %s\n", path ? (char *)G(path) : "", (long long)put, size, strerror(e)); continue; }
+ 		fprintf(stderr, "    save %s: %u bytes at %llu\n", path ? (char *)G(path) : "", size, (unsigned long long)off);
+ 	}
++	if (failed) { if (STK(0)) WR32(STK(0), 0); RET(0x80100643u); return; }   /* SCE_APPUTIL_ERROR_SAVEDATA_NO_SPACE_FS */
+ 	if (A0) slot_write(RD32(A0), RD32(A0 + 4));   /* the slot: created or updated, its param replaced when one is given */
+ 	if (STK(0)) WR32(STK(0), 0);
+ 	RET(0);
+@@ -161,7 +176,8 @@ static void h_save_data_remove(Cpu *c) {   /* (slot, SceAppUtilSaveDataRemoveIte
  	for (uint32_t i = 0; i < A2; i++) {
  		char hp[1024]; snprintf(hp, sizeof hp, "%s/savedata0/%s", fs_root(), (char *)G(RD32(A1 + 0x2c * i)));
  		for (char *q = hp + strlen(fs_root()); *q; q++) if (*q == '\\') *q = '/';
@@ -505,7 +530,7 @@ index 2d855c3..8238979 100644
  	}
  	RET(0);
  }
-@@ -703,6 +716,85 @@ void imedlg_answer(int seq, int ok, const char *text) {
+@@ -703,6 +719,85 @@ void imedlg_answer(int seq, int ok, const char *text) {
  	if (ime.open && seq == ime.seq && ime.status == ST_RUNNING) { if (ok) ime_ok(text); else ime_finish(1, 1, "cancelled"); }
  	pthread_mutex_unlock(&ime_mu);
  }
@@ -591,7 +616,7 @@ index 2d855c3..8238979 100644
  int cdlg_active(void) {
  	pthread_mutex_lock(&md_mu); const int m = md.open && md.status == ST_RUNNING && md.nbtn; pthread_mutex_unlock(&md_mu);
  	pthread_mutex_lock(&ime_mu); const int i = ime.open && ime.status == ST_RUNNING; pthread_mutex_unlock(&ime_mu);
-@@ -850,6 +942,8 @@ const HleEntry hle_apputil[] = {
+@@ -850,6 +945,8 @@ const HleEntry hle_apputil[] = {
  	{"sceMsgDialogProgressBarInc", h_msg_bar_inc}, {"sceMsgDialogProgressBarSetValue", h_msg_bar_set}, {"sceMsgDialogProgressBarSetMsg", h_msg_bar_msg},
  	{"sceImeDialogInit", h_ime_init}, {"sceImeDialogGetStatus", h_ime_status}, {"sceImeDialogGetResult", h_ime_result},
  	{"sceImeDialogTerm", h_ime_term}, {"sceImeDialogAbort", h_ime_abort},
@@ -625,6 +650,67 @@ index 556a69c..39e985e 100644
  int display_frame_rate_60(void);
  float display_frame_dt(void);
  int window_mouse_delta(float *dx, float *dy); float window_mouse_sens(void); int window_mouse_invert(void); int window_raw_look(void);   /* the mouse look (window.c) */
+diff --git a/runtime/core/io.c b/runtime/core/io.c
+index 9ed1bfd..da9cbe9 100644
+--- a/runtime/core/io.c
++++ b/runtime/core/io.c
+@@ -123,12 +123,26 @@ static int readonly_refused(const char *what, const char *gp, const char *hp) {
+ 	fprintf(stderr, "    %s %s: refused (app0 is read-only)\n", what, gp);
+ 	return 1;
+ }
+-/* A file's descriptor is its host fd + 0x100, for the host fds handed out here (and kernel.c's standard streams):
+- * the others are refused (EBADF). A handle closed twice used to close whatever host descriptor had reused the number
+- * since: Killzone's sound streamer closes one of its files twice, and the second close took the room server's
+- * connection to another player with it (a Vita's second close just fails). */
+-static uint8_t owned[4096];
+-uint32_t io_guest_fd(int fd) { if (fd >= 0 && fd < 4096) __atomic_store_n(&owned[fd], 1, __ATOMIC_RELEASE); return (uint32_t)fd + 0x100; }
++/* A file's descriptor is its host fd + 0x100, plus 0x1000 for each time that host fd was handed out before (here and
++ * for kernel.c's standard streams): the others are refused (EBADF). A handle closed twice used to close whatever host
++ * descriptor had reused the number since: Killzone's sound streamer closes one of its files twice, and the second close
++ * took the room server's connection to another player with it (a Vita's second close just fails).
++ * The count is there because a Vita's descriptor is a UID, not the lowest free number as the host's is, and a game may
++ * still hold a closed one: LittleBigPlanet notes which descriptors read the cache file it is also writing, and never
++ * drops that note at the close. The next file to get the number was taken for the cache -- its second seek from the end
++ * fails -- and when that was the save being read back, the game threw the good save away ("Recent changes to your
++ * profile could not be saved"). */
++#define FD_HOSTS 4096u       /* host fds handed out: 0 .. FD_HOSTS - 1 */
++#define FD_USES 0x7ff00u     /* (then a host fd's handles start over; the largest stays positive) */
++static uint32_t owned[FD_HOSTS];      /* the handle a host fd is open under, 0: none */
++static uint32_t fd_uses[FD_HOSTS];
++uint32_t io_guest_fd(int fd) {
++	if (fd < 0) return 0xff;   /* (nothing of ours: EBADF at its first use) */
++	if ((uint32_t)fd >= FD_HOSTS) { close(fd); return 0x80010018u; }   /* EMFILE */
++	const uint32_t use = __atomic_fetch_add(&fd_uses[fd], 1, __ATOMIC_RELAXED) % FD_USES, h = use * FD_HOSTS + (uint32_t)fd + 0x100;
++	__atomic_store_n(&owned[fd], h, __ATOMIC_RELEASE);
++	return h;
++}
+ /* RECOMP_ADDCONT_MARKERS="<add-on>/<file> ...": files a game opens to tell whether an add-on is owned, and never reads.
+  * Every add-on counts as owned (apputil.c h_drm_open); a game that checks one by such a file gets the file, made empty
+  * when it's missing. Unit 13's Network Pass: addcont0:UNIT13ONLINEPASS/unlock.dat, opened and closed at once */
+@@ -162,13 +176,19 @@ static void h_io_open(Cpu *c) {   /* (path, SCE_O_* flags, mode) -> fd */
+ 	if ((mode & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND)) && readonly_refused("open for writing", gp, hp)) { RET(sce_err(EROFS)); return; }
+ 	if (mode == O_RDONLY) addcont_marker(gp, hp);
+ 	int fd = open(hp, mode, 0644), e = errno;
+-	fprintf(stderr, "    open %s -> %s%s (fd %#x)\n", (char *)G(A0), hp, fd < 0 ? " (not found)" : "", fd < 0 ? 0 : (uint32_t)fd + 0x100);
+-	RET(fd < 0 ? sce_err(e) : io_guest_fd(fd));
++	const uint32_t h = fd < 0 ? sce_err(e) : io_guest_fd(fd);
++	fprintf(stderr, "    open %s -> %s%s (fd %#x)\n", (char *)G(A0), hp, fd < 0 ? " (not found)" : "", fd < 0 ? 0 : h);
++	RET(h);
++}
++static int hfd(uint32_t fd) {   /* the host fd of an open handle, else -1 */
++	if (fd < 0x100 || fd >> 31) return -1;
++	const uint32_t h = (fd - 0x100) % FD_HOSTS;
++	return __atomic_load_n(&owned[h], __ATOMIC_ACQUIRE) == fd ? (int)h : -1;
+ }
+-static int hfd(uint32_t fd) { const int h = fd >= 0x100 && fd < 0x100 + 4096 ? (int)(fd - 0x100) : -1; return h >= 0 && __atomic_load_n(&owned[h], __ATOMIC_ACQUIRE) ? h : -1; }
+ static void h_io_close(Cpu *c) {
+ 	const int h = hfd(A0);
+-	if (h < 0 || !__atomic_exchange_n(&owned[h], 0, __ATOMIC_ACQ_REL)) { fprintf(stderr, "    close fd %#x: not open (closed twice?)\n", A0); RET(SCE_EBADF); return; }   /* (nothing of ours to close) */
++	uint32_t was = A0;
++	if (h < 0 || !__atomic_compare_exchange_n(&owned[h], &was, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) { fprintf(stderr, "    close fd %#x: not open (closed twice?)\n", A0); RET(SCE_EBADF); return; }   /* (nothing of ours to close) */
+ 	RET(close(h) < 0 ? SCE_EBADF : 0);
+ }
+ /* the kernel's copy into guest memory doesn't fault on a page the texture watch made read-only, it
 diff --git a/runtime/core/kernel.c b/runtime/core/kernel.c
 index 3c64695..30936b1 100644
 --- a/runtime/core/kernel.c
@@ -863,18 +949,34 @@ index 945c8a6..166718b 100644
  	else snprintf(path, sizeof path, "capture_%ld.vfc", want);
  	gfx_sync_to_guest();   /* the GPU path's render targets into guest memory: the snapshot's starting state */
 diff --git a/runtime/debug/gfxreplay.c b/runtime/debug/gfxreplay.c
-index 569cea0..0f8751e 100644
+index 569cea0..0f7b31f 100644
 --- a/runtime/debug/gfxreplay.c
 +++ b/runtime/debug/gfxreplay.c
-@@ -51,6 +51,7 @@ int guest_mem_ranges(uint32_t lo[], uint32_t hi[], int max) { (void)lo; (void)hi
+@@ -51,6 +51,8 @@ int guest_mem_ranges(uint32_t lo[], uint32_t hi[], int max) { (void)lo; (void)hi
   * never linked here) never runs in a replay, so this is only here to satisfy the linker -- a
   * replay has no guest clock of its own, so the host's real one stands in */
  uint64_t display_frames(void) { return 0; }   /* (gfx_gpu.c's RECOMP_GXM_PATCHER_LOG: no presented frames to count here) */
 +float window_thor_view_turn(void) { return 0; }   /* (post.c: no turned view in a replay) */
++int window_lbp_pc(void) { return 0; }   /* (gfx_gpu.c: the loading hold, none in a replay) */
  uint32_t guest_alloc(uint32_t size, uint32_t align) { (void)size; (void)align; return 0; }   /* (gfx_gpu.c's shader warm-up, never started here: no app0) */
  uint64_t guest_time_us_peek(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
  void window_present(uint32_t base, uint32_t w, uint32_t h, uint32_t pitch) { (void)base; (void)w; (void)h; (void)pitch; }
-@@ -272,6 +273,24 @@ int main(int argc, char **argv) {
+@@ -223,12 +225,12 @@ int main(int argc, char **argv) {
+ 				int want = 0; for (const char *q = vk; q && *q; q += strcspn(q, ",") + (q[strcspn(q, ",")] != 0)) if (atol(q) == draws + 1) want = 1;
+ 				if (want) {
+ 					fprintf(stderr, "verts draw %d: vprog %#x fprog %#x prim %u count %u index%s %#x\n   indices:", draws + 1, d.vprog, d.fprog, d.prim, d.count, d.index_format ? "32" : "16", d.indices);
+-					uint32_t seen[64]; int nseen = 0;
++					uint32_t seen[512]; int nseen = 0;
+ 					for (uint32_t i = 0; i < d.count && i < 4096; i++) {
+ 						uint32_t ix = d.index_format ? RD32(d.indices + 4 * i) : RD16(d.indices + 2 * i);
+ 						if (i < 64) fprintf(stderr, " %u", ix);
+ 						int dup = 0; for (int j = 0; j < nseen; j++) if (seen[j] == ix) dup = 1;
+-						if (!dup && nseen < 64) seen[nseen++] = ix;
++						if (!dup && nseen < 512) seen[nseen++] = ix;
+ 					}
+ 					fprintf(stderr, "%s\n", d.count > 64 ? " ..." : "");
+ 					for (int j = 0; j < nseen; j++) {
+@@ -272,6 +274,24 @@ int main(int argc, char **argv) {
  					free(fb); break;
  				}
  			}
@@ -2608,9 +2710,18 @@ index b8cd9d2..6a5e740 100644
  
  /* vertex attribute -> PA: convert one attribute's raw memory value (already read into comps[]
 diff --git a/runtime/gfx/usse_spirv.c b/runtime/gfx/usse_spirv.c
-index 0c487e9..d3e70ae 100644
+index 0c487e9..8980910 100644
 --- a/runtime/gfx/usse_spirv.c
 +++ b/runtime/gfx/usse_spirv.c
+@@ -58,7 +58,7 @@ enum { SpvExecModelVertex = 0, SpvExecModelFragment = 4 };
+ enum { SpvDecorationLocation = 30, SpvDecorationBinding = 33, SpvDecorationDescriptorSet = 34,
+        SpvDecorationBuiltIn = 11, SpvDecorationFlat = 14, SpvDecorationBlock = 2, SpvDecorationOffset = 35, SpvDecorationInputAttachmentIndex = 43 };
+ enum { SpvBuiltInPosition = 0, SpvBuiltInVertexIndex = 42, SpvBuiltInFragDepth = 22, SpvBuiltInFragCoord = 15 };
+-enum { GLSLRoundEven = 2, GLSLFAbs = 4, GLSLFloor = 8, GLSLFClamp = 43, GLSLLog2 = 30, GLSLExp2 = 29, GLSLSqrt = 31, GLSLInverseSqrt = 32, GLSLFMin = 37, GLSLFMax = 40, GLSLPow = 26 };
++enum { GLSLRoundEven = 2, GLSLFAbs = 4, GLSLFloor = 8, GLSLFClamp = 43, GLSLLog2 = 30, GLSLExp2 = 29, GLSLSqrt = 31, GLSLInverseSqrt = 32, GLSLFMin = 37, GLSLFMax = 40, GLSLNMin = 79, GLSLNMax = 80, GLSLNClamp = 81, GLSLPow = 26 };   /* (the N ones: a NaN gives the other operand, the same on every GPU; the F ones leave it open) */
+ 
+ /* ---------------------------------------------------------------- growable word buffer */
+ typedef struct { uint32_t *w; uint32_t n, cap; } Buf;
 @@ -156,6 +156,16 @@ static uint32_t glsl2(Spv *s, uint32_t inst, uint32_t a0, uint32_t a1) {
  }
  static uint32_t fop2(Spv *s, int op, uint32_t a, uint32_t b) { return result2(s, &s->func, op, t_float(s), a, b); }
@@ -2692,7 +2803,7 @@ index 0c487e9..d3e70ae 100644
  }
  static void write_comp_f16(Gen *g, const UOperand *o, int repeat_off, int comp, uint32_t fval, int *supported);
  
-@@ -427,7 +448,7 @@ static uint32_t extract_lane_spv(Spv *s, uint32_t word, int type, int lane) {
+@@ -427,13 +448,13 @@ static uint32_t extract_lane_spv(Spv *s, uint32_t word, int type, int lane) {
  	int bits = lane_bits(type);
  	if (bits == 32) return word;
  	int sgn = type == TY_S8 || type == TY_S16 || type == TY_C10;
@@ -2701,7 +2812,78 @@ index 0c487e9..d3e70ae 100644
  }
  static uint32_t lane_to_float_spv(Spv *s, uint32_t raw, int type) {
  	switch (type) {
-@@ -947,8 +968,8 @@ static void emit_vpck(Gen *g, const UOp *op, int *ok) {
+ 	case TY_F32: return result1(s, &s->func, SpvOpBitcast, t_float(s), raw);
+ 	case TY_F16: return half_to_float_spv(s, raw);
+-	case TY_C10: return glsl2(s, GLSLFMax, fop2(s, SpvOpFDiv, result1(s, &s->func, SpvOpConvertSToF, t_float(s), result1(s, &s->func, SpvOpBitcast, t_int(s), raw)), c_float(s, 255.0f)), c_float(s, -2.0f));
++	case TY_C10: return glsl2(s, GLSLNMax, fop2(s, SpvOpFDiv, result1(s, &s->func, SpvOpConvertSToF, t_float(s), result1(s, &s->func, SpvOpBitcast, t_int(s), raw)), c_float(s, 255.0f)), c_float(s, -2.0f));
+ 	case TY_U8: case TY_U16: case TY_U32: case TY_O8: return result1(s, &s->func, SpvOpConvertUToF, t_float(s), raw);
+ 	default: return result1(s, &s->func, SpvOpConvertSToF, t_float(s), result1(s, &s->func, SpvOpBitcast, t_int(s), raw));
+ 	}
+@@ -450,12 +471,12 @@ static uint32_t lane_to_float_norm_spv(Spv *s, uint32_t raw, int type) {
+ 	default: return lane_to_float_spv(s, raw, type);   /* float types and C10: no normalization */
+ 	}
+ 	uint32_t v = fop2(s, SpvOpFDiv, lane_to_float_spv(s, raw, type), c_float(s, div));
+-	return sgn ? glsl2(s, GLSLFMax, v, c_float(s, -1.0f)) : v;
++	return sgn ? glsl2(s, GLSLNMax, v, c_float(s, -1.0f)) : v;
+ }
+-static uint32_t f_to_u(Spv *s, uint32_t f) { return result1(s, &s->func, SpvOpConvertFToU, t_uint(s), glsl2(s, GLSLFMax, f, c_float(s, 0.0f))); }
++static uint32_t f_to_u(Spv *s, uint32_t f) { return result1(s, &s->func, SpvOpConvertFToU, t_uint(s), glsl2(s, GLSLNMax, f, c_float(s, 0.0f))); }
+ static uint32_t f_to_s(Spv *s, uint32_t f) { return result1(s, &s->func, SpvOpBitcast, t_uint(s), result1(s, &s->func, SpvOpConvertFToS, t_int(s), f)); }
+ static uint32_t fclamp(Spv *s, uint32_t f, float lo, float hi) {
+-	uint32_t id = nid(s); INS(&s->func, SpvOpExtInst, t_float(s), id, s->glsl_ext, GLSLFClamp, f, c_float(s, lo), c_float(s, hi)); return id;
++	uint32_t id = nid(s); INS(&s->func, SpvOpExtInst, t_float(s), id, s->glsl_ext, GLSLNClamp, f, c_float(s, lo), c_float(s, hi)); return id;
+ }
+ static uint32_t float_to_lane_spv(Spv *s, uint32_t v, int type) {
+ 	switch (type) {
+@@ -634,9 +655,12 @@ static void emit_vnmad(Gen *g, const UOp *op, int *ok) {
+ 		case 0: r = fop2(s, SpvOpFMul, a, b); break;
+ 		case 1: r = fop2(s, SpvOpFAdd, a, b); break;
+ 		case 2: r = fop2(s, SpvOpFSub, a, glsl1(s, GLSLFloor, b)); break;
+-		case 3: case 4: r = c_float(s, 0);   /* VDSX/VDSY: no fragment-quad derivatives, same approximation as usse.c */ break;
+-		case 5: r = glsl2(s, GLSLFMin, a, b); break;
+-		case 6: r = glsl2(s, GLSLFMax, a, b); break;
++		case 3: case 4:   /* VDSX/VDSY: the GPU's own derivatives. Taken as 0 until 2026-12-18 (the interpreter still does: it runs a
++			 * pixel alone), LittleBigPlanet's bubble outlines -- alpha = curve / length of its gradient -- divided by 0: solid
++			 * slabs on an Apple GPU, coloured noise round every speech bubble on an NVIDIA one */
++			r = g->is_fragment ? result1(s, &s->func, op->sub == 3 ? SpvOpDPdx : SpvOpDPdy, t_float(s), a) : c_float(s, 0); break;
++		case 5: r = glsl2(s, GLSLNMin, a, b); break;   /* (NMin/NMax: a NaN -- 0 times the reciprocal root of a 0 gradient -- gives the other operand on every GPU, as the interpreter's compare does; FMin leaves it open) */
++		case 6: r = glsl2(s, GLSLNMax, a, b); break;
+ 		case 7: { uint32_t d = c_float(s, 0); for (int k = 0; k < 4; k++) { uint32_t ak = read_comp_f(g, &op->s1, 0, k, ok), bk = read_comp_f(g, &op->s2, 0, k, ok); d = fop2(s, SpvOpFAdd, d, fop2(s, SpvOpFMul, ak, bk)); } r = d; break; }
+ 		default: r = fop2(s, SpvOpFAdd, a, b); break;
+ 		}
+@@ -726,17 +750,17 @@ static void emit_vdual(Gen *g, const UOp *op, int *ok) {
+ 	for (int c = 0; c < 4; c++) if (v.m1 & (1 << c)) write_comp_f(g, &v.d1, 0, c, r1[c], ok);
+ 	for (int c = 0; c < 4; c++) if (v.m2 & (1 << c)) write_comp_f(g, &v.d2, 0, c, r2[c], ok);
+ }
+-/* ports usse.c's alu_eval_f table (§3.9); DSX/DSY (11/12) are approximated as 0, same as usse.c */
+-static uint32_t alu_eval_f_spv(Spv *s, int op, uint32_t a, uint32_t b) {
++/* ports usse.c's alu_eval_f table (§3.9); DSX/DSY (11/12): the GPU's own, as in emit_vnmad (usse.c, a pixel alone: 0) */
++static uint32_t alu_eval_f_spv(Spv *s, int frag, int op, uint32_t a, uint32_t b) {
+ 	switch (op) {
+ 	case 3: return fop2(s, SpvOpFSub, a, glsl1(s, GLSLFloor, b));
+ 	case 4: return fop2(s, SpvOpFDiv, c_float(s, 1), a);
+ 	case 5: return glsl1(s, GLSLInverseSqrt, a);
+ 	case 6: return glsl1(s, GLSLLog2, a);
+ 	case 7: return glsl1(s, GLSLExp2, a);
+-	case 9: return glsl2(s, GLSLFMin, a, b);
+-	case 10: return glsl2(s, GLSLFMax, a, b);
+-	case 11: case 12: return c_float(s, 0);
++	case 9: return glsl2(s, GLSLNMin, a, b);
++	case 10: return glsl2(s, GLSLNMax, a, b);
++	case 11: case 12: return frag ? result1(s, &s->func, op == 11 ? SpvOpDPdx : SpvOpDPdy, t_float(s), a) : c_float(s, 0);
+ 	case 13: return fop2(s, SpvOpFMul, a, b);
+ 	case 14: return fop2(s, SpvOpFSub, a, b);
+ 	default: return fop2(s, SpvOpFAdd, a, b);
+@@ -778,7 +802,7 @@ static uint32_t vtst_take(Gen *g, const UOp *op, int chan, int *ok) {
+ 	if (alu_sel == 0 && alu_op == 8) {
+ 		result = c_float(s, 0);
+ 		for (int k = 0; k < 4; k++) result = fop2(s, SpvOpFAdd, result, fop2(s, SpvOpFMul, read_comp_f(g, &op->s1, 0, k, ok), read_comp_f(g, &op->s2, 0, k, ok)));
+-	} else if (alu_sel == 0) result = alu_eval_f_spv(s, alu_op, read_comp_f(g, &op->s1, 0, chan, ok), read_comp_f(g, &op->s2, 0, chan, ok));
++	} else if (alu_sel == 0) result = alu_eval_f_spv(s, g->is_fragment, alu_op, read_comp_f(g, &op->s1, 0, chan, ok), read_comp_f(g, &op->s2, 0, chan, ok));
+ 	else {
+ 		uint32_t iv = alu_eval_i_spv(s, alu_sel, alu_op, read_raw_comp(g, &op->s1, 0, chan, ok), read_raw_comp(g, &op->s2, 0, chan, ok));
+ 		result = result1(s, &s->func, SpvOpConvertSToF, t_float(s), result1(s, &s->func, SpvOpBitcast, t_int(s), iv));
+@@ -947,8 +971,8 @@ static void emit_vpck(Gen *g, const UOp *op, int *ok) {
  }
  /* ---- the integer multiply-adds, as usse.c's exec_i8mad/i16mad/i32mad/i32mad2: raw 32-bit operand
   * words, unit repeat stepping */
@@ -2712,7 +2894,34 @@ index 0c487e9..d3e70ae 100644
  static void imad_offsets(Gen *g, const UOp *op, int r, int off[4], int *ok) {
  	static const int unit[4] = {1, 1, 1, 1};
  	off[0] = slot_off(g, op->repmode, op->s0.bank, r, unit, 0, ok); off[1] = slot_off(g, op->repmode, op->s1.bank, r, unit, 1, ok);
-@@ -1994,7 +2015,7 @@ static uint32_t vf_norm_s(Gen *g, uint32_t x, int k, uint32_t min_bits) {
+@@ -977,7 +1001,7 @@ static uint32_t sop_pack(Gen *g, const uint32_t v[4]) {   /* (u8_pack4: clamp, *
+ }
+ static uint32_t sop_cop(Gen *g, int op, uint32_t x, uint32_t y) {   /* (cop_eval) */
+ 	Spv *s = &g->s;
+-	switch (op) { case 0: return fop2(s, SpvOpFAdd, x, y); case 1: return fop2(s, SpvOpFSub, x, y); case 2: return glsl2(s, GLSLFMin, x, y); default: return glsl2(s, GLSLFMax, x, y); }
++	switch (op) { case 0: return fop2(s, SpvOpFAdd, x, y); case 1: return fop2(s, SpvOpFSub, x, y); case 2: return glsl2(s, GLSLNMin, x, y); default: return glsl2(s, GLSLNMax, x, y); }
+ }
+ static uint32_t sop_cmp(Gen *g, uint32_t x) { return fop2(&g->s, SpvOpFSub, c_float(&g->s, 1.0f), x); }   /* the complement modifier */
+ static void emit_sop2(Gen *g, const UOp *op, int *ok) {
+@@ -1417,7 +1441,7 @@ static uint32_t snap_fetch(Gen *g, int slot, int unit, uint32_t u, uint32_t v) {
+ 		uint32_t dx = result1(s, &s->func, SpvOpDPdx, tf, c[k]), dy = result1(s, &s->func, SpvOpDPdy, tf, c[k]);
+ 		uint32_t c1 = fop2(s, SpvOpFAdd, c[k], fop2(s, SpvOpFAdd, fop2(s, SpvOpFMul, dx, o[0]), fop2(s, SpvOpFMul, dy, o[1])));   /* the coordinate at the 1x centre */
+ 		uint32_t n1 = glsl1(s, GLSLFloor, fop2(s, SpvOpFAdd, fop2(s, SpvOpFDiv, result1(s, &s->func, SpvOpConvertSToF, tf, composite_extract1(s, ti, isz, (uint32_t)k)), su[k]), half));   /* the texture's 1x size */
+-		uint32_t t1 = glsl2(s, GLSLFMin, glsl2(s, GLSLFMax, glsl1(s, GLSLFloor, fop2(s, SpvOpFMul, c1, n1)), zero), fop2(s, SpvOpFSub, n1, c_float(s, 1.0f)));
++		uint32_t t1 = glsl2(s, GLSLNMin, glsl2(s, GLSLNMax, glsl1(s, GLSLFloor, fop2(s, SpvOpFMul, c1, n1)), zero), fop2(s, SpvOpFSub, n1, c_float(s, 1.0f)));
+ 		uint32_t Tk = fop2(s, SpvOpFAdd, fop2(s, SpvOpFMul, t1, su[k]), result3(s, &s->func, SpvOpSelect, tf, scaled, f[k], zero));
+ 		T[k] = result1(s, &s->func, SpvOpConvertFToS, ti, Tk);
+ 	}
+@@ -1692,7 +1716,7 @@ static void emit_frag_prologue(Gen *g, const uint32_t sa_tex_unit[256], int *ok)
+ 			Spv *s = &g->s; uint32_t tf = t_float(s), fc = load(s, t_vec(s, tf, 4), g->var_frag_coord), sc = srgb_mask_comp(g, 3);
+ 			uint32_t kx = result1(s, &s->func, SpvOpConvertUToF, tf, uop2(s, SpvOpBitwiseAnd, sc, c_uint(s, 0xffff))), ky = result1(s, &s->func, SpvOpConvertUToF, tf, uop2(s, SpvOpShiftRightLogical, sc, c_uint(s, 16)));
+ 			uint32_t one = c_float(s, 1.0f);
+-			kx = glsl2(s, GLSLFMax, kx, one); ky = glsl2(s, GLSLFMax, ky, one);
++			kx = glsl2(s, GLSLNMax, kx, one); ky = glsl2(s, GLSLNMax, ky, one);
+ 			uint32_t px = fop2(s, SpvOpFDiv, composite_extract1(s, tf, fc, 0), kx), py = fop2(s, SpvOpFDiv, composite_extract1(s, tf, fc, 1), ky);
+ 			uint32_t w = composite_extract1(s, tf, fc, 3);
+ 			uint32_t id = nid(s); INS(&s->func, SpvOpCompositeConstruct, t_vec(s, tf, 4), id, px, py, composite_extract1(s, tf, fc, 2), w); pos = id;
+@@ -1994,7 +2018,7 @@ static uint32_t vf_norm_s(Gen *g, uint32_t x, int k, uint32_t min_bits) {
  static uint32_t vf_half_to_float(Gen *g, uint32_t h) {
  	Spv *s = &g->s; uint32_t tu = t_uint(s), tb = t_bool(s);
  	uint32_t sign = uop2(s, SpvOpShiftLeftLogical, uop2(s, SpvOpBitwiseAnd, h, c_uint(s, 0x8000)), c_uint(s, 16));
@@ -2721,7 +2930,7 @@ index 0c487e9..d3e70ae 100644
  	uint32_t man = uop2(s, SpvOpBitwiseAnd, h, c_uint(s, 0x3ff));
  	uint32_t norm = uop2(s, SpvOpBitwiseOr, sign, uop2(s, SpvOpBitwiseOr, uop2(s, SpvOpShiftLeftLogical, uop2(s, SpvOpIAdd, exp10, c_uint(s, 112)), c_uint(s, 23)), uop2(s, SpvOpShiftLeftLogical, man, c_uint(s, 13))));
  	uint32_t msb = nid(s); INS(&s->func, SpvOpExtInst, tu, msb, s->glsl_ext, 75 /*FindUMsb*/, man);
-@@ -2014,7 +2035,7 @@ static uint32_t vf_convert(Gen *g, uint32_t raw, int fmt) {
+@@ -2014,7 +2038,7 @@ static uint32_t vf_convert(Gen *g, uint32_t raw, int fmt) {
  	switch (fmt) {
  	case 9: case 10: return result1(s, &s->func, SpvOpBitcast, tf, raw);                              /* F32, UNTYPED: the bits */
  	case 0: case 2: return result1(s, &s->func, SpvOpConvertUToF, tf, raw);                           /* U8, U16 */
@@ -3763,7 +3972,7 @@ index 353eecc..792387a 100644
  	{0, 0},
  };
 diff --git a/runtime/net/net.c b/runtime/net/net.c
-index e533607..553f4f6 100644
+index e533607..8bdde2e 100644
 --- a/runtime/net/net.c
 +++ b/runtime/net/net.c
 @@ -116,7 +116,16 @@ int net_blocked(const char *host) {
@@ -3809,7 +4018,73 @@ index e533607..553f4f6 100644
  static int sock_fd(uint32_t id) { return id > 0 && id < MAXSOCK && socks[id].used ? socks[id].fd : -1; }
  int net_socket_fd(uint32_t id) { return sock_fd(id); }
  
-@@ -408,21 +428,22 @@ static void h_net_socket(Cpu *c) {   /* (name, domain, type, protocol) */
+@@ -207,7 +227,7 @@ static const char *addr_str(const struct sockaddr_in *sa, char *buf, size_t n) {
+  * signaling port). */
+ #define P2P_PORT 3658
+ enum { P2P_FRAME = 6, P2P_DELIVER = 8, MAXMUX = 16 };
+-static struct { int used, fd, closing; uint16_t gport, hport; } muxes[MAXMUX];
++static struct { int used, fd, closing, told; uint16_t gport, hport; } muxes[MAXMUX];   /* (told: the game asked for its real port) */
+ static int deliver_fd = -1;
+ enum { MAXROUTE = 32 };
+ static struct { uint32_t ip; uint16_t port; int mux; } routes[MAXROUTE];   /* (sock_lock) a peer -> the mux it was last heard on */
+@@ -277,6 +297,22 @@ static void *mux_main(void *arg) {
+ 	pthread_mutex_lock(&sock_lock); muxes[m].used = 0; pthread_mutex_unlock(&sock_lock);
+ 	return 0;
+ }
++/* The port a datagram to a copy on the overlay says it comes from, when 3658 was taken on this machine (another program,
++ * another copy) and the mux is on the next: the one that copy writes to, since its game drops what comes from any other --
++ * LittleBigPlanet asked to join a friend and never heard the answer, sent from 3659 (2026-12-18). Not heard from yet: the
++ * port the game bound, as signaling gives it out (np.c: 3658), or the real one if the game asked for it (getsockname). */
++static struct { uint32_t vip; int mux; uint16_t at; } ov_at[MAXROUTE]; static int ov_at_next;   /* (sock_lock) */
++static void ov_at_note(uint32_t vip, int m, uint16_t port) {   /* (sock_lock held) */
++	if (muxes[m].hport == muxes[m].gport) return;
++	for (int i = 0; i < MAXROUTE; i++) if (ov_at[i].vip == vip && ov_at[i].mux == m) { ov_at[i].at = port; return; }
++	ov_at[ov_at_next].vip = vip; ov_at[ov_at_next].mux = m; ov_at[ov_at_next].at = port; ov_at_next = (ov_at_next + 1) % MAXROUTE;
++}
++static uint16_t ov_port_of(uint32_t vip, int m) {   /* (sock_lock held) */
++	const uint16_t h = muxes[m].hport, g = muxes[m].gport;
++	if (h == g) return h;
++	for (int i = 0; i < MAXROUTE; i++) if (ov_at[i].vip == vip && ov_at[i].mux == m && (ov_at[i].at == h || ov_at[i].at == g)) return ov_at[i].at;
++	return muxes[m].told ? h : g;
++}
+ /* a datagram from another copy over the overlay (online/overlay.h), to the port it was sent to: the P2P port the guest
+  * has there (its real port, or the one it asked for: 3658 on a second copy here is 3659) */
+ static void net_ov_dgram(uint32_t src_vip, uint16_t src_port, uint16_t dst_port, const uint8_t *data, size_t n) {
+@@ -284,6 +320,7 @@ static void net_ov_dgram(uint32_t src_vip, uint16_t src_port, uint16_t dst_port,
+ 	pthread_mutex_lock(&sock_lock);
+ 	int m = -1; for (int i = 0; i < MAXMUX && m < 0; i++) if (muxes[i].used && !muxes[i].closing && muxes[i].hport == dst_port) m = i;
+ 	for (int i = 0; i < MAXMUX && m < 0; i++) if (muxes[i].used && !muxes[i].closing && muxes[i].gport == dst_port) m = i;
++	if (m >= 0) ov_at_note(src_vip, m, dst_port);
+ 	pthread_mutex_unlock(&sock_lock);
+ 	if (m < 0) { if (net_log()) fprintf(stderr, "    net: overlay datagram for port %u: no P2P port there\n", dst_port); return; }
+ 	static __thread uint8_t *b; if (!b) b = malloc(P2P_DELIVER + 65536);
+@@ -333,10 +370,10 @@ static int mux_for(uint16_t gport) {
+ 	if (holder && attach((uint32_t)holder, m)) return -1;   /* (its host socket closed: the port is free for the mux) */
+ 	int fd = -1; uint16_t h = gport;
+ 	while (udp_bound(h, &fd)) {
+-		if (errno != EADDRINUSE || gport != P2P_PORT || h >= P2P_PORT + 15) { if (holder) socks[holder].mux = -1; return -1; }
+-		h++;   /* (another copy on this machine has it) */
++		if ((errno != EADDRINUSE && errno != EACCES) || gport != P2P_PORT || h >= P2P_PORT + 15) { if (holder) socks[holder].mux = -1; return -1; }
++		h++;   /* (another copy or program on this machine has it, or Windows keeps the range for itself: EACCES) */
+ 	}
+-	muxes[m].used = 1; muxes[m].closing = 0; muxes[m].fd = fd; muxes[m].gport = gport ? gport : fd_port(fd); muxes[m].hport = fd_port(fd);
++	muxes[m].used = 1; muxes[m].closing = 0; muxes[m].told = 0; muxes[m].fd = fd; muxes[m].gport = gport ? gport : fd_port(fd); muxes[m].hport = fd_port(fd);
+ 	pthread_t t; pthread_create(&t, 0, mux_main, (void *)(intptr_t)m); pthread_detach(t);
+ 	if (net_log() || h != gport) fprintf(stderr, "    net: p2p port %u on %u%s%s\n", gport, muxes[m].hport, holder ? ", shared with " : "", holder ? socks[holder].name : "");
+ 	return m;
+@@ -363,9 +400,9 @@ static long mux_send(uint32_t id, const uint8_t *data, uint32_t n, const struct
+ 	pthread_mutex_lock(&sock_lock);
+ 	if (socks[id].mux < 0) socks[id].mux = mux_for(0);   /* (an unbound P2P socket: an ephemeral port, as a Vita binds one) */
+ 	const int framed = socks[id].type == 6, rt = framed ? route_of(to) : -1, m = rt >= 0 ? rt : socks[id].mux, fd = m >= 0 ? muxes[m].fd : -1; const uint16_t vport = socks[id].vport;
+-	const uint16_t hport = m >= 0 ? muxes[m].hport : 0;
+-	pthread_mutex_unlock(&sock_lock);
+ 	const int virt = ov_is_vip(to->sin_addr.s_addr);   /* (another copy's virtual address: over the overlay) */
++	const uint16_t hport = m < 0 ? 0 : virt ? ov_port_of(to->sin_addr.s_addr, m) : muxes[m].hport;
++	pthread_mutex_unlock(&sock_lock);
+ 	if (fd < 0) { errno = EBADF; return -1; }
+ 	if (n > 65536 - P2P_FRAME) { errno = EMSGSIZE; return -1; }
+ 	long r;
+@@ -408,21 +445,22 @@ static void h_net_socket(Cpu *c) {   /* (name, domain, type, protocol) */
  	uint16_t lport = 0;
  	/* P2P: the loopback socket its port's mux delivers to; raw ICMP (np_matching2's signaling opens one and gives up
  	 * without it): one that sends nowhere and hears nothing, as on a network that answers no pings */
@@ -3836,7 +4111,7 @@ index e533607..553f4f6 100644
  	RET(id);
  }
  static void h_net_close(Cpu *c) {
-@@ -477,6 +498,7 @@ static int stage_take(uint32_t listener, struct sockaddr_in *sa, uint16_t *vport
+@@ -477,6 +515,7 @@ static int stage_take(uint32_t listener, struct sockaddr_in *sa, uint16_t *vport
  }
  static void h_net_bind(Cpu *c) {
  	int fd = sock_fd(A0); if (fd < 0 || !A1) { RET(fail(9)); return; }
@@ -3844,6 +4119,15 @@ index e533607..553f4f6 100644
  	if (is_p2p(A0)) { p2p_bind(c); return; }
  	if (socks[A0].type == 3) { RET(0); return; }
  	struct sockaddr_in sa; to_host_addr(A1, &sa); char s[48];
+@@ -752,7 +791,7 @@ static void h_net_getsockname(Cpu *c) {   /* (s, SceNetSockaddrIn *, *len): a P2
+ 	if (!A1) { RET(fail(22)); return; }
+ 	struct sockaddr_in sa; socklen_t l = sizeof sa; memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET;
+ 	if (on_mux(A0)) {
+-		pthread_mutex_lock(&sock_lock); const int m = socks[A0].mux; if (m >= 0) sa.sin_port = htons(muxes[m].hport); const uint16_t v = socks[A0].vport; pthread_mutex_unlock(&sock_lock);
++		pthread_mutex_lock(&sock_lock); const int m = socks[A0].mux; if (m >= 0) { sa.sin_port = htons(muxes[m].hport); muxes[m].told = 1; } const uint16_t v = socks[A0].vport; pthread_mutex_unlock(&sock_lock);
+ 		to_guest_addr(&sa, A1, A2); memcpy(G(A1 + 8), &v, 2); RET(0); return;
+ 	}
+ 	if (getsockname(fd, (struct sockaddr *)&sa, &l)) { SOCK_ERRNO(); RET(fail_host()); return; }
 diff --git a/runtime/net/np.c b/runtime/net/np.c
 index 9bcffb4..31a59a6 100644
 --- a/runtime/net/np.c
@@ -4235,10 +4519,23 @@ index 9bcffb4..31a59a6 100644
  	{0, 0},
  };
 diff --git a/runtime/net/online/dht.c b/runtime/net/online/dht.c
-index 8085beb..3f85020 100644
+index 8085beb..f4349dd 100644
 --- a/runtime/net/online/dht.c
 +++ b/runtime/net/online/dht.c
-@@ -144,6 +144,31 @@ static void lookup_step(void) {   /* (lock held) more queries, or the end: the a
+@@ -113,6 +113,7 @@ static void lookup_start(void) {   /* (lock held) */
+ 	}
+ 	lookup_on = 1; lookup_at = now_ms(); lookups++;
+ }
++static int linked_any(void) { int l = 0, k = 0; ov_counts(&l, &k); return l; }
+ static void lookup_step(void) {   /* (lock held) more queries, or the end: the announces */
+ 	const uint64_t now = now_ms(); int flight = 0;
+ 	for (int i = 0; i < nnodes; i++) if (nodes[i].queried && !nodes[i].answered && now - nodes[i].sent < 2000) flight++;
+@@ -140,10 +141,36 @@ static void lookup_step(void) {   /* (lock held) more queries, or the end: the a
+ 		/* (a thin one: again soon; then four 20 s apart, to meet the copies that start just after this one -- the first internet
+ 		 * test: one copy looked once, before the other had announced, and the other gave up searching before the next, 60 s on --
+ 		 * then every minute a while, then every 3; a lookup is ~100 small queries, 50-100 KB) */
+-		lookup_on = 0; next_lookup = now + (nb < K ? 10000 : lookups < 5 ? 20000 : lookups < 10 ? 60000 : 180000);
++		lookup_on = 0; next_lookup = now + (nb < K ? 10000 : lookups < 5 ? 20000 : lookups < 10 || !linked_any() ? 60000 : 180000);   /* (nobody linked: every minute, to meet whoever starts later) */
  	}
  }
  
@@ -4262,6 +4559,7 @@ index 8085beb..3f85020 100644
 +	char t[32], me[32]; inet_ntop(AF_INET, &ip, t, sizeof t); snprintf(t + strlen(t), sizeof t - strlen(t), ":%u", ntohs(p));
 +	pthread_mutex_lock(&lock); snprintf(me, sizeof me, "%s", pub); pthread_mutex_unlock(&lock);
 +	if (!strcmp(t, me)) return;
++	{ char ip[32], mine[32]; snprintf(ip, sizeof ip, "%.*s", (int)strcspn(t, ":"), t); snprintf(mine, sizeof mine, "%.*s", (int)strcspn(me, ":"), me); extern void disc_same_home(void); if (!strcmp(ip, mine)) disc_same_home(); }   /* (behind this very router) */
 +	for (int i = 0; i < nseen; i++) if (seen[i].ip == ip && seen[i].p == p) { if (m2_log()) fprintf(stderr, "    m2: dht: a copy at %s\n", t); return; }
 +	if (nseen < 32) { seen[nseen].ip = ip; seen[nseen].p = p; __atomic_store_n(&nseen, nseen + 1, __ATOMIC_RELEASE); }
 +	fprintf(stderr, "    m2: dht: found a copy at %s: linking to it\n", t);
@@ -4270,7 +4568,7 @@ index 8085beb..3f85020 100644
  void dht_input(const uint8_t *b, size_t n, const struct sockaddr_in *from) {
  	const uint8_t *s; size_t sn;
  	if (bgetstr(b, n, bget(b, n, 0, "y"), &s, &sn) || sn != 1 || s[0] != 'r') return;   /* (answers only: read-only) */
-@@ -172,7 +197,7 @@ void dht_input(const uint8_t *b, size_t n, const struct sockaddr_in *from) {
+@@ -172,12 +199,18 @@ void dht_input(const uint8_t *b, size_t n, const struct sockaddr_in *from) {
  	if (v && b[v] == 'l')   /* the copies there: compact peers (u32 address, u16 port) */
  		for (v++; v < n && b[v] != 'e'; ) {
  			if (bskip(b, n, &v, &s, &sn)) break;
@@ -4279,7 +4577,19 @@ index 8085beb..3f85020 100644
  		}
  }
  void dht_tick(void) {
-@@ -185,12 +210,22 @@ int dht_counts(char where[32]) {   /* (status.c: never waits -- a busy lock give
+ 	pthread_mutex_lock(&lock);
+-	if (running) { if (lookup_on) lookup_step(); else if (now_ms() >= next_lookup) lookup_start(); }
++	if (running) {
++		if (lookup_on) lookup_step(); else if (now_ms() >= next_lookup) lookup_start();
++		else {   /* (between lookups, one small question every 20 s: a router forgets an unused port in 30-120 s, and the one announced must still lead here) */
++			static uint64_t kept; const uint64_t now = now_ms();
++			if (now - kept >= 20000) { kept = now; for (int i = 0; i < nnodes; i++) if (nodes[i].answered && nodes[i].has_id) { query(&nodes[i], 0); break; } }
++		}
++	}
+ 	pthread_mutex_unlock(&lock);
+ }
+ int dht_counts(char where[32]) {   /* (status.c: never waits -- a busy lock gives the last counts) */
+@@ -185,12 +218,22 @@ int dht_counts(char where[32]) {   /* (status.c: never waits -- a busy lock give
  	if (!pthread_mutex_trylock(&lock)) { n_was = nnodes; snprintf(pub_was, sizeof pub_was, "%s", pub); pthread_mutex_unlock(&lock); }
  	snprintf(where, 32, "%s", pub_was); return n_was;
  }
@@ -4308,10 +4618,162 @@ index 8085beb..3f85020 100644
  	fprintf(stderr, "    m2: dht: meeting other copies under %s\n", hex);
  }
 diff --git a/runtime/net/online/discovery.c b/runtime/net/online/discovery.c
-index e3d3b12..9b0358a 100644
+index e3d3b12..4a0e179 100644
 --- a/runtime/net/online/discovery.c
 +++ b/runtime/net/online/discovery.c
-@@ -202,6 +202,52 @@ int disc_room_server(const char online_id[16], char host[64], uint16_t *port) {
+@@ -27,9 +27,12 @@
+ #ifdef _WIN32
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
++#include <iphlpapi.h>
+ #define CLOSESOCK closesocket
+ #else
+ #include <arpa/inet.h>
++#include <ifaddrs.h>
++#include <net/if.h>
+ #include <netdb.h>
+ #include <netinet/in.h>
+ #include <sys/socket.h>
+@@ -52,7 +55,7 @@ const char *settings_str(const char *key, const char *def, char *buf, int bufsiz
+ #define GROUP "239.255.86.80"
+ #define PORT 36580
+ enum { ROOM_BYTES = 6 + 4 + 2 + 16 + 8 + 1 + 32 + 24 + 1 + 16 + 1, HEAD_BYTES = 4 + 1 + 1 + 8 + 12 + 2 + 2 + 16 + 2 + 8, MAXREMOTE = 64, TTL_MS = 5000 };
+-static uint64_t self; static char comm[12], player[17]; static int rx = -1, tx = -1; static uint16_t msg_port, ov_port;
++static uint64_t self; static char comm[12], player[17]; static int rx = -1; static uint16_t msg_port, ov_port;
+ static int no_lan;   /* RECOMP_ONLINE_NO_LAN=1 (a test): no multicast, as copies on different networks (they meet by the DHT) */
+ static struct { RemoteRoom r; uint64_t from, seen; } remote[MAXREMOTE];
+ static struct { uint64_t from, seen; char player[16], host[64]; uint16_t port, room_port; int rooms; } peers[MAXREMOTE];   /* every copy heard of */
+@@ -66,9 +69,97 @@ static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
+ static uint32_t r32(const uint8_t *p) { return (uint32_t)r16(p) << 16 | r16(p + 2); }
+ static uint64_t r64(const uint8_t *p) { return (uint64_t)r32(p) << 32 | r32(p + 4); }
+ 
++static uint64_t started_ms; static uint64_t now_ms(void);
+ enum { MAXPEERS = 8 };
+ static struct sockaddr_in known[MAXPEERS]; static int nknown;   /* online_peers, resolved */
+ static void unicast(const uint8_t *b, size_t n, const struct sockaddr_in *to) { sendto(rx, (const char *)b, (int)n, 0, (const struct sockaddr *)to, sizeof *to); }   /* (from the discovery port: replies come back to it) */
++/* The networks this machine is on (2026-12-18). Multicast went out of the default one only: on a PC with a VPN or a
++ * virtual machine's adapter that is often not the home Wi-Fi, and a Thor and a PC in one room never met. Each one now,
++ * by multicast and by its broadcast address (some Wi-Fi carries one and not the other), all from the discovery port:
++ * the answers come back to the socket that is read (they went to the sending one, which nobody reads), and a PC's
++ * firewall lets them in as replies. */
++enum { MAXNET = 8 };
++typedef struct { uint32_t ip, mask; } Net;   /* (host order) */
++static Net nets[MAXNET]; static int nnets; static pthread_mutex_t net_lock = PTHREAD_MUTEX_INITIALIZER;
++static int nets_read(Net *out) {
++	int n = 0;
++#ifdef _WIN32
++	ULONG sz = 16384; IP_ADAPTER_ADDRESSES *ad = malloc(sz); const ULONG fl = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
++	ULONG r = ad ? GetAdaptersAddresses(AF_INET, fl, 0, ad, &sz) : ERROR_NOT_ENOUGH_MEMORY;
++	if (r == ERROR_BUFFER_OVERFLOW) { free(ad); ad = malloc(sz); r = ad ? GetAdaptersAddresses(AF_INET, fl, 0, ad, &sz) : ERROR_NOT_ENOUGH_MEMORY; }
++	if (r == NO_ERROR)
++		for (IP_ADAPTER_ADDRESSES *f = ad; f; f = f->Next) if (f->OperStatus == IfOperStatusUp && f->IfType != IF_TYPE_SOFTWARE_LOOPBACK)
++			for (IP_ADAPTER_UNICAST_ADDRESS *u = f->FirstUnicastAddress; u && n < MAXNET; u = u->Next) if (u->Address.lpSockaddr->sa_family == AF_INET && u->OnLinkPrefixLength >= 8 && u->OnLinkPrefixLength <= 30) {
++				out[n].ip = ntohl(((struct sockaddr_in *)u->Address.lpSockaddr)->sin_addr.s_addr); out[n].mask = 0xffffffffu << (32 - u->OnLinkPrefixLength); n++;
++			}
++	free(ad);
++#else
++	struct ifaddrs *ifs = 0;
++	if (!getifaddrs(&ifs)) {
++		for (struct ifaddrs *f = ifs; f && n < MAXNET; f = f->ifa_next) if (f->ifa_addr && f->ifa_netmask && f->ifa_addr->sa_family == AF_INET && (f->ifa_flags & IFF_UP) && (f->ifa_flags & IFF_BROADCAST) && !(f->ifa_flags & IFF_LOOPBACK)) {
++			const uint32_t ip = ntohl(((struct sockaddr_in *)f->ifa_addr)->sin_addr.s_addr), mask = ntohl(((struct sockaddr_in *)f->ifa_netmask)->sin_addr.s_addr);
++			if (mask && mask < 0xfffffffeu) { out[n].ip = ip; out[n].mask = mask; n++; }
++		}
++		freeifaddrs(ifs);
++	}
++#endif
++	return n;
++}
++static void nets_refresh(void) {   /* (at the start, then every 5 s: Wi-Fi that comes up later, a cable plugged in) */
++	Net now[MAXNET]; const int n = nets_read(now);
++	pthread_mutex_lock(&net_lock);
++	for (int i = 0; i < n; i++) {
++		int k = 0; while (k < nnets && nets[k].ip != now[i].ip) k++;
++		if (k < nnets) continue;
++		struct ip_mreq mr; memset(&mr, 0, sizeof mr); inet_pton(AF_INET, GROUP, &mr.imr_multiaddr); mr.imr_interface.s_addr = htonl(now[i].ip);
++		setsockopt(rx, IPPROTO_IP, IP_ADD_MEMBERSHIP, (const char *)&mr, sizeof mr);   /* (the default one is joined already: that says so, no more) */
++		char t[32]; struct in_addr a; a.s_addr = htonl(now[i].ip); inet_ntop(AF_INET, &a, t, sizeof t);
++		fprintf(stderr, "    m2: discovery: also on the network of %s\n", t);
++	}
++	memcpy(nets, now, sizeof now); nnets = n;
++	pthread_mutex_unlock(&net_lock);
++}
++static void lan_send(const uint8_t *b, size_t n, int broadcast) {   /* to every network */
++	if (no_lan) return;
++	struct sockaddr_in g; memset(&g, 0, sizeof g); g.sin_family = AF_INET; g.sin_port = htons(PORT); inet_pton(AF_INET, GROUP, &g.sin_addr);
++	pthread_mutex_lock(&net_lock);
++	if (!nnets) { struct in_addr any; any.s_addr = htonl(INADDR_ANY); setsockopt(rx, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&any, sizeof any); unicast(b, n, &g); }
++	for (int i = 0; i < nnets; i++) {
++		struct in_addr a; a.s_addr = htonl(nets[i].ip); setsockopt(rx, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&a, sizeof a); unicast(b, n, &g);
++		if (broadcast) { struct sockaddr_in c = g; c.sin_addr.s_addr = htonl(nets[i].ip | ~nets[i].mask); unicast(b, n, &c); }
++	}
++	pthread_mutex_unlock(&net_lock);
++}
++static int linked_now(void) { int l = 0, k = 0; if (ov_port) ov_counts(&l, &k); return l; }
++/* The home network, address by address: where neither multicast nor broadcast gets through (Wi-Fi that keeps them from
++ * its devices, a firewall that drops what it didn't ask for), a hello straight to each address still does, and its answer
++ * comes back as a reply. Only the network's own 254 neighbours, only private addresses, 64 a second, only while
++ * nobody is linked: three rounds in the first minute, then one every 3 minutes -- every 30 s when the internet
++ * says that another copy is behind this very router (its address is ours: most routers won't carry that). */
++static int sweep_at = -1; static uint64_t sweep_next; static int sweep_round, home_hint;
++void disc_same_home(void) { if (!__atomic_exchange_n(&home_hint, 1, __ATOMIC_RELAXED)) fprintf(stderr, "    m2: discovery: a copy with this home's own internet address: looking for it on the home network\n"); }
++static void sweep_tick(uint64_t up_ms) {
++	if (!ov_port || no_lan) return;
++	if (linked_now()) { sweep_at = -1; sweep_next = up_ms + 30000; return; }
++	if (sweep_at < 0) {
++		static int hinted; if (__atomic_load_n(&home_hint, __ATOMIC_RELAXED) && !hinted) { hinted = 1; sweep_next = up_ms; }
++		if (up_ms < 3000 || up_ms < sweep_next) return;
++		sweep_at = 0; sweep_round++;
++	}
++	pthread_mutex_lock(&net_lock); Net w[MAXNET]; const int n = nnets; memcpy(w, nets, sizeof w); pthread_mutex_unlock(&net_lock);
++	for (int k = 0; k < 64 && sweep_at >= 0; k++, sweep_at++) {
++		const int i = sweep_at / 254, h = sweep_at % 254 + 1;
++		if (i >= n) {
++			if (m2_log()) fprintf(stderr, "    m2: discovery: home network round %d done\n", sweep_round);
++			sweep_at = -1; sweep_next = up_ms + (__atomic_load_n(&home_hint, __ATOMIC_RELAXED) ? 30000 : sweep_round < 3 ? 20000 : 180000); break;
++		}
++		const uint32_t ip = w[i].ip, to = (ip & 0xffffff00u) | (uint32_t)h;
++		const int priv = ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8;   /* 10/8, 172.16/12, 192.168/16 */
++		if (!priv) { sweep_at = (i + 1) * 254 - 1; continue; }
++		if (to == ip || (to & ~w[i].mask) == 0 || (to | w[i].mask) == 0xffffffffu || (to & w[i].mask) != (ip & w[i].mask)) continue;
++		ov_hello_at(htonl(to));
++	}
++}
+ static size_t advert(uint8_t *b) {
+ 	RoomAd ads[8]; const int n = m2_rooms_snapshot(ads, 8);
+ 	uint8_t *p = b;
+@@ -86,17 +177,14 @@ static size_t advert(uint8_t *b) {
+ }
+ static void advertise(void) {
+ 	uint8_t b[HEAD_BYTES + 8 * ROOM_BYTES]; const size_t n = advert(b);
+-	struct sockaddr_in g; memset(&g, 0, sizeof g); g.sin_family = AF_INET; g.sin_port = htons(PORT); inet_pton(AF_INET, GROUP, &g.sin_addr);
+-	if (!no_lan) sendto(tx, (const char *)b, (int)n, 0, (struct sockaddr *)&g, sizeof g);
++	static int k; lan_send(b, n, !linked_now() || k++ % 5 == 0);
+ 	for (int i = 0; i < nknown; i++) unicast(b, n, &known[i]);
+ 	if (ov_port) ov_broadcast_disc(b, n);
+ }
+-static uint64_t started_ms;
+ static uint64_t now_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000; }
+ static void query(int multicast) {
+ 	uint8_t b[4 + 1 + 8 + 12], *p = b; memcpy(p, "NVMQ", 4); p += 4; *p++ = 1; p = w64(p, self); memcpy(p, comm, 12); p += 12;
+-	struct sockaddr_in g; memset(&g, 0, sizeof g); g.sin_family = AF_INET; g.sin_port = htons(PORT); inet_pton(AF_INET, GROUP, &g.sin_addr);
+-	if (multicast && !no_lan) sendto(tx, (const char *)b, (int)(p - b), 0, (struct sockaddr *)&g, sizeof g);
++	if (multicast) lan_send(b, (size_t)(p - b), 1);
+ 	for (int i = 0; i < nknown; i++) unicast(b, (size_t)(p - b), &known[i]);
+ 	if (ov_port && multicast) ov_broadcast_disc(b, (size_t)(p - b));   /* (the overlay's linked copies hear this copy's adverts every second already) */
+ }
+@@ -117,6 +205,11 @@ static void heard(const uint8_t *b, size_t n, const struct sockaddr_in *from, in
+ 	if (ov_port && !via_overlay) {   /* (its rooms come over the link: a plain advert only says where to say hello) */
+ 		if (m2_log() >= 2) { char h[32]; inet_ntop(AF_INET, &from->sin_addr, h, sizeof h); fprintf(stderr, "    m2: discovery: copy %016llx at %s, its overlay port %u\n", (unsigned long long)id, h, their_ov); }
+ 		if (their_ov) ov_add_candidate(id, from->sin_addr.s_addr, htons(their_ov));
++		/* and told of this one straight back, at most every 2 s until the two are linked: it may hear nothing sent to all */
++		static struct { uint64_t id, at; } told[8]; static int tnext; const uint64_t t = now_ms(); int q = 0;
++		while (q < 8 && told[q].id != id) q++;
++		if (q == 8) { q = tnext; tnext = (tnext + 1) % 8; told[q].id = id; told[q].at = 0; }
++		if (t - told[q].at >= 2000 && !ov_linked(id)) { told[q].at = t; uint8_t a[HEAD_BYTES + 8 * ROOM_BYTES]; unicast(a, advert(a), from); }
+ 		return;
+ 	}
+ 	if (via_overlay && ov_vip_of(id) != from->sin_addr.s_addr) return;   /* (a linked copy speaks for itself only) */
+@@ -202,6 +295,58 @@ int disc_room_server(const char online_id[16], char host[64], uint16_t *port) {
  }
  void disc_poke(void) { pthread_mutex_lock(&lock); poked = 1; pthread_cond_signal(&poke_cv); pthread_mutex_unlock(&lock); }
  
@@ -4321,6 +4783,11 @@ index e3d3b12..9b0358a 100644
 +static void peers_now(char out[512]) {
 +	const char *e = getenv("RECOMP_ONLINE_PEERS");
 +	if (e) snprintf(out, 512, "%s", e); else settings_str("online_peers", "", out, 512);
++}
++static int known_own(void) {   /* a friend's address that is this home's own: the other copy is on this network, if anywhere */
++	char pub[32], ip[32]; dht_counts(pub); char *c = strchr(pub, ':'); if (c) *c = 0; if (!pub[0]) return 0;
++	for (int i = 0; i < nknown; i++) { inet_ntop(AF_INET, &known[i].sin_addr, ip, sizeof ip); if (!strcmp(ip, pub)) return 1; }
++	return 0;
 +}
 +static void add_peers(const char *list) {   /* host[:overlay port][,...]: probed on the overlay, and sent discovery's packets */
 +	char peers[512]; snprintf(peers, sizeof peers, "%s", list); snprintf(peers_added, sizeof peers_added, "%s", list);
@@ -4344,6 +4811,7 @@ index e3d3b12..9b0358a 100644
 +	if (net && !dht_running()) dht_start(comm, ov_port); else if (!net && dht_running()) dht_stop();
 +	upnp_set(net && upnp_wanted(), ov_port);
 +	char p[512]; peers_now(p);
++	if (known_own()) disc_same_home();
 +	if (strcmp(p, peers_added)) { fprintf(stderr, "    m2: discovery: a friend's address now: %s\n", p[0] ? p : "(none)"); add_peers(p); }
 +}
 +int disc_names(char *out, int n) {   /* (status.c) the players heard from lately, "a, b": over the overlay, those linked */
@@ -4364,18 +4832,40 @@ index e3d3b12..9b0358a 100644
  static void *rx_main(void *arg) {
  	(void)arg; uint8_t b[2048];
  	for (;;) { struct sockaddr_in from; socklen_t l = sizeof from; const int n = (int)recvfrom(rx, (char *)b, sizeof b, 0, (struct sockaddr *)&from, &l); if (n > 0 && !no_lan) heard(b, (size_t)n, &from, 0); }
-@@ -211,7 +257,7 @@ static void *tx_main(void *arg) {
+@@ -210,8 +355,10 @@ static void *rx_main(void *arg) {
+ static void *tx_main(void *arg) {
  	(void)arg;
  	for (;;) {
- 		advertise(); query(0);   /* (the known peers: their adverts come back as replies) */
+-		advertise(); query(0);   /* (the known peers: their adverts come back as replies) */
 -		online_status_tick();
++		static unsigned tick; if (tick % 5 == 0) nets_refresh();
++		advertise(); query(tick % 5 == 2 && !linked_now());   /* (the known peers: their adverts come back as replies; everyone, while nobody is linked) */
++		sweep_tick(now_ms() - started_ms); tick++;
 +		live_tick(); online_status_tick();
  		pthread_mutex_lock(&lock);
  		struct timespec until; clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 1;
  		while (!poked && pthread_cond_timedwait(&poke_cv, &lock, &until) == 0) {}
-@@ -239,15 +285,7 @@ void disc_start(const char *comm_id) {
+@@ -226,9 +373,10 @@ void disc_start(const char *comm_id) {
+ 	self = ov_self_id(); memset(comm, 0, sizeof comm); memcpy(comm, comm_id, strnlen(comm_id, sizeof comm));
+ 	np_online_id(player); msg_port = (uint16_t)bmsg_start();
+ 	if (ov_on() && (ov_port = (uint16_t)ov_start(comm))) ov_allow_port((uint16_t)m2_room_port());   /* (a joiner's stream to this copy's room server) */
+-	rx = (int)socket(AF_INET, SOCK_DGRAM, 0); tx = (int)socket(AF_INET, SOCK_DGRAM, 0);
+-	if (rx < 0 || tx < 0) { fprintf(stderr, "    m2: discovery: no sockets\n"); return; }
+-	int one = 1; setsockopt(rx, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one);
++	rx = (int)socket(AF_INET, SOCK_DGRAM, 0);
++	if (rx < 0) { fprintf(stderr, "    m2: discovery: no sockets\n"); return; }
++	ov_quiet_socket(rx);
++	int one = 1; setsockopt(rx, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof one); setsockopt(rx, SOL_SOCKET, SO_BROADCAST, (const char *)&one, sizeof one);
+ #ifdef SO_REUSEPORT
+ 	setsockopt(rx, SOL_SOCKET, SO_REUSEPORT, (const char *)&one, sizeof one);   /* (every copy on this machine listens on the port) */
+ #endif
+@@ -237,17 +385,10 @@ void disc_start(const char *comm_id) {
+ 	struct ip_mreq mr; memset(&mr, 0, sizeof mr); inet_pton(AF_INET, GROUP, &mr.imr_multiaddr); mr.imr_interface.s_addr = htonl(INADDR_ANY);
+ 	if (setsockopt(rx, IPPROTO_IP, IP_ADD_MEMBERSHIP, (const char *)&mr, sizeof mr)) fprintf(stderr, "    m2: discovery: can't join the group\n");
  	unsigned char ttl = 1, loop = 1;   /* the local network only; this machine's other copies hear it too */
- 	setsockopt(tx, IPPROTO_IP, IP_MULTICAST_TTL, (const char *)&ttl, sizeof ttl); setsockopt(tx, IPPROTO_IP, IP_MULTICAST_LOOP, (const char *)&loop, sizeof loop);
+-	setsockopt(tx, IPPROTO_IP, IP_MULTICAST_TTL, (const char *)&ttl, sizeof ttl); setsockopt(tx, IPPROTO_IP, IP_MULTICAST_LOOP, (const char *)&loop, sizeof loop);
++	setsockopt(rx, IPPROTO_IP, IP_MULTICAST_TTL, (const char *)&ttl, sizeof ttl); setsockopt(rx, IPPROTO_IP, IP_MULTICAST_LOOP, (const char *)&loop, sizeof loop);
++	nets_refresh(); started_ms = now_ms();
  	pthread_t t; pthread_create(&t, 0, rx_main, 0); pthread_detach(t); pthread_create(&t, 0, tx_main, 0); pthread_detach(t);
 -	char peers[512]; const char *e = getenv("RECOMP_ONLINE_PEERS");
 -	if (e) snprintf(peers, sizeof peers, "%s", e); else settings_str("online_peers", "", peers, sizeof peers);
@@ -4386,8 +4876,9 @@ index e3d3b12..9b0358a 100644
 -		if (getaddrinfo(q, 0, &hints, &res) || !res) { fprintf(stderr, "    m2: discovery: peer %s: no such host\n", q); continue; }
 -		known[nknown] = *(struct sockaddr_in *)res->ai_addr; known[nknown].sin_port = htons(PORT); nknown++; freeaddrinfo(res);
 -	}
+-	started_ms = now_ms(); query(1);
 +	const char *e = getenv("RECOMP_ONLINE_PEERS"); char peers[512]; peers_now(peers); add_peers(peers);
- 	started_ms = now_ms(); query(1);
++	query(1);
  	fprintf(stderr, "    m2: discovery for %.12s on %s:%d%s%s\n", comm, GROUP, PORT, nknown ? ", and peers " : "", nknown ? (e ? e : "(settings)") : "");
  }
 diff --git a/runtime/net/online/m2.h b/runtime/net/online/m2.h
@@ -4404,7 +4895,7 @@ index 5a42eab..a8d9a70 100644
  void online_status_tick(void);   /* (discovery's once-a-second loop) */
  
 diff --git a/runtime/net/online/overlay.c b/runtime/net/online/overlay.c
-index ca3b327..70b91c3 100644
+index ca3b327..5ac7ffe 100644
 --- a/runtime/net/online/overlay.c
 +++ b/runtime/net/online/overlay.c
 @@ -59,7 +59,6 @@ void plat_random(void *buf, size_t n);
@@ -4423,6 +4914,15 @@ index ca3b327..70b91c3 100644
  static uint16_t allowed[8]; static int nallowed;
  
  typedef struct { int on; uint8_t tx[32], rx[32]; uint64_t tx_ctr, rx_top, rx_bits; } Link;   /* rx_top/rx_bits: the replay window */
+@@ -84,7 +84,7 @@ typedef struct { int used, up; uint64_t id, learned, last_rx, last_tx, last_hell
+ 	uint64_t rl_at; size_t rl_bytes;   /* (a node: what it relayed for it this second) */
+ 	Link cur, old; } Peer;   /* (cur sends; a packet under old makes it cur again: the other side may not have the new one yet) */
+ static Peer peers[MAXPEER];
+-static struct { int used, keep; struct sockaddr_in a; uint64_t last, added; } probes[MAXPROBE];   /* endpoints with no copy id yet (keep: a known peer's; the DHT's go after 2 minutes unanswered) */
++static struct { int used, keep; struct sockaddr_in a; uint64_t last, added; } probes[MAXPROBE];   /* endpoints with no copy id yet (keep: a known peer's; the DHT's go after 4 minutes unanswered) */
+ 
+ static int sock_would_block(void) {
+ #ifdef _WIN32
 @@ -449,7 +449,9 @@ static void input_at(const uint8_t *b, size_t n, const struct sockaddr_in *from,
  			if (!q->up) { struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; memcpy(&a.sin_addr, d + k + 8, 4); memcpy(&a.sin_port, d + k + 12, 2); if (a.sin_port) cand_add(q, &a); }
  		}
@@ -4439,9 +4939,9 @@ index ca3b327..70b91c3 100644
  		for (int i = 0; i < MAXPROBE; i++) {
  			if (!probes[i].used) continue;
 -			if (!probes[i].keep && now - probes[i].added > 120000) { probes[i].used = 0; continue; }
-+			if (!probes[i].keep && now - probes[i].added > 120000) {
++			if (!probes[i].keep && now - probes[i].added > 240000) {   /* (longer than the DHT's 3 minutes between lookups: the two copies' hellos must cross for their routers to let them in) */
 +				static int said; char e[48];
-+				if (said++ < 8) fprintf(stderr, "    m2: overlay: the copy at %s never answered in 2 minutes (no copy there -- some DHT nodes hand out made-up addresses -- or a firewall or a router between: one of the two needs its port %d open)\n", ep(&probes[i].a, e, sizeof e), port);
++				if (said++ < 8) fprintf(stderr, "    m2: overlay: the copy at %s never answered in 4 minutes (no copy there -- some DHT nodes hand out made-up addresses -- or a firewall or a router between: one of the two needs its port %d open)\n", ep(&probes[i].a, e, sizeof e), port);
 +				probes[i].used = 0; continue;
 +			}
 +			if (probes[i].keep && probes[i].added && now - probes[i].added > 30000) {   /* (a named one, a friend's address: said once) */
@@ -4450,7 +4950,34 @@ index ca3b327..70b91c3 100644
  			if (now - probes[i].last >= 2000) { hello(&probes[i].a, 0); probes[i].last = now; }
  		}
  		pthread_mutex_unlock(&lock);
-@@ -539,10 +548,21 @@ int ov_start(const char comm_id[12]) {
+@@ -512,6 +521,17 @@ static void *timer_main(void *arg) {   /* hellos to copies not linked, keepalive
+ 	return 0;
+ }
+ 
++#ifdef _WIN32
++/* Windows hands a UDP socket the "nobody on that port" of a packet it sent as an error of its next read (WSAECONNRESET):
++ * the hellos to a home's every address bring many. Off: only what arrives counts. */
++void ov_quiet_socket(int s) {
++	DWORD got = 0; BOOL off = FALSE;
++	WSAIoctl((SOCKET)s, 0x9800000Cu /* SIO_UDP_CONNRESET */, &off, sizeof off, 0, 0, &got, 0, 0);
++	WSAIoctl((SOCKET)s, 0x9800000Fu /* SIO_UDP_NETRESET */, &off, sizeof off, 0, 0, &got, 0, 0);
++}
++#else
++void ov_quiet_socket(int s) { (void)s; }
++#endif
+ int ov_start(const char comm_id[12]) {
+ 	static int started; if (started) return port; started = 1;
+ 	ov_self_vip(); memcpy(comm, comm_id, 12);   /* (ov_self_vip: the key, and the id from it, before the first packet) */
+@@ -520,7 +540,7 @@ int ov_start(const char comm_id[12]) {
+ 		int s = (int)socket(AF_INET, SOCK_DGRAM, 0); if (s < 0) break;
+ 		struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons((uint16_t)(want + k)); a.sin_addr.s_addr = htonl(INADDR_ANY);
+ 		if (bind(s, (struct sockaddr *)&a, sizeof a)) { CLOSESOCK(s); continue; }
+-		sock = s; port = want + k;
++		ov_quiet_socket(s); sock = s; port = want + k;
+ 	}
+ 	if (sock < 0) { fprintf(stderr, "    m2: overlay: no port\n"); return 0; }
+ 	pthread_t t; pthread_create(&t, 0, rx_main, 0); pthread_detach(t); pthread_create(&t, 0, timer_main, 0); pthread_detach(t);
+@@ -539,10 +559,21 @@ int ov_start(const char comm_id[12]) {
  			probe_add(&a, 1);
  		}
  	}
@@ -4473,8 +5000,20 @@ index ca3b327..70b91c3 100644
  int ov_send_dgram(uint32_t dst_vip, uint16_t dst_port, uint16_t src_port, const uint8_t *data, size_t n) {
  	if (n > MAXPKT - HDR - SEAL - 4) return -1;
  	uint8_t b[MAXPKT]; b[0] = (uint8_t)(src_port >> 8); b[1] = (uint8_t)src_port; b[2] = (uint8_t)(dst_port >> 8); b[3] = (uint8_t)dst_port; memcpy(b + 4, data, n);
+@@ -575,6 +606,11 @@ void ov_probe_addr(uint32_t ip, uint16_t p) {   /* (network order: the DHT's) */
+ 	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = ip; a.sin_port = p;
+ 	probe_add(&a, 0);
+ }
++void ov_hello_at(uint32_t ip) {   /* (network order; discovery.c sweep_tick) one hello to where a copy may be, at the usual port: nothing kept, an answer links */
++	struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = ip; a.sin_port = htons(DEFAULT_PORT);
++	pthread_mutex_lock(&lock); hello(&a, 0); pthread_mutex_unlock(&lock);
++}
++int ov_linked(uint64_t id) { pthread_mutex_lock(&lock); const Peer *p = peer_by_id(id); const int r = p && p->up; pthread_mutex_unlock(&lock); return r; }
+ void ov_send_udp(const struct sockaddr_in *to, const uint8_t *b, size_t n) { if (sock >= 0) sendto(sock, (const char *)b, (int)n, 0, (const struct sockaddr *)to, sizeof *to); }
+ void ov_add_candidate(uint64_t id, uint32_t ip, uint16_t p) {
+ 	if (!id || id == self) return;
 diff --git a/runtime/net/online/overlay.h b/runtime/net/online/overlay.h
-index dcd526c..e655470 100644
+index dcd526c..3203866 100644
 --- a/runtime/net/online/overlay.h
 +++ b/runtime/net/online/overlay.h
 @@ -18,6 +18,10 @@ int ov_is_vip(uint32_t ip);        /* (network order) in the overlay's range */
@@ -4488,6 +5027,13 @@ index dcd526c..e655470 100644
  
  /* a TCP connection to another copy's port, carried as a reliable stream: the host socket the caller uses as that
   * connection (one end of a loopback pair), or -1. A copy accepts streams only to ports it allows (its room server). */
+@@ -33,4 +37,6 @@ int ov_counts(int *linked, int *known);   /* the copies linked now and known at
+ void ov_relay(int on);   /* a node (servers/nativ-node): relays between the copies linked to it, of any game; before ov_start */
+ uint64_t ov_relayed(void);   /* a node: the bytes it has passed on */
+ void ov_streams_dump(void);   /* every stream's state, to stderr (a proxy that gave up on its room: RECOMP_M2_LOG) */
++void ov_hello_at(uint32_t ip);   /* one hello to an address, at the usual port (network order) */
++int ov_linked(uint64_t id); void ov_quiet_socket(int s);      /* a copy is linked now */
+ #endif
 diff --git a/runtime/net/online/status.c b/runtime/net/online/status.c
 index 61ab926..444a0ce 100644
 --- a/runtime/net/online/status.c
@@ -6540,3 +7086,15 @@ index 24f7e93..452e146 100644
  			overlay_marks(cmd, swap, ww, wh, dt, mk, nm, rear);
  		}
  		frame_fence[frame_fi] = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd); frame_fi = (frame_fi + 1) % 3;   /* vsync via the swapchain paces this loop; the fence is for the poll above, frames_in_flight on */
+diff --git a/servers/nativ-node/node.c b/servers/nativ-node/node.c
+index bfe7089..08df2eb 100644
+--- a/servers/nativ-node/node.c
++++ b/servers/nativ-node/node.c
+@@ -34,6 +34,7 @@ void plat_random(void *buf, size_t n) {
+ void plat_sleep_ns(uint64_t ns) { struct timespec t = { (time_t)(ns / 1000000000u), (long)(ns % 1000000000u) }; nanosleep(&t, 0); }
+ int m2_log(void) { return loglevel - 1 > 0 ? loglevel - 1 : 0; }
+ void disc_input(const uint8_t *b, size_t n, uint32_t vip) { (void)b; (void)n; (void)vip; }   /* (no game: no rooms to hear of) */
++void disc_same_home(void) {}   /* (nor a home network to look through) */
+ void bmsg_input(const uint8_t *b, size_t n) { (void)b; (void)n; }
+ void upnp_start(uint16_t p) { (void)p; }
+ 

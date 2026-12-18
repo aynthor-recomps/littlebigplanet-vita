@@ -23,6 +23,7 @@
 - [Baixar](#baixar)
 - [Como instalar](#como-instalar)
 - [Jogar online](#jogar-online): mesmo Wi-Fi ou pela internet, passo a passo
+- [Novidades da 2.2](#novidades-da-22)
 - [Novidades da 2.1](#novidades-da-21)
 - [Novidades da 2.0.1](#novidades-da-201)
 - [Novidades da 2.0: jogar no PC com Windows](#novidades-da-20-jogar-no-pc-com-windows)
@@ -191,7 +192,6 @@ Os dois jogadores precisam de:
 
 - ✅ **O jogo aberto ao mesmo tempo.** Não dá para entrar no jogo de quem está com ele fechado.
 - ✅ **A versão mais nova** deste port, nos dois.
-- ✅ **Pelo menos uma fase na Comunidade.** O Dive In procura lá. Faça uma na sua lua e publique, ou importe o `.zip` de um amigo (configurações → **Comunidade**).
 - ✅ **Nomes diferentes** (configurações → **Online** → **Seu nome**).
 
 **Onde ficam as configurações de Online**
@@ -276,7 +276,7 @@ Para ter mais chance, **os dois** digitam o endereço do outro.
 
 | Problema | Tente isto |
 |:--|:--|
-| O Dive In fica procurando para sempre | Os dois no planeta **Comunidade** ao mesmo tempo, e pelo menos uma fase na sua Comunidade |
+| O Dive In fica procurando para sempre | Os dois jogos abertos, e o menu do PC ou do Thor mostrando **Conectado a** seu amigo. Os dois na versão mais nova |
 | O seu amigo nunca aparece | Mesmo **Código da sala** nos dois? Os dois jogos abertos **agora**? |
 | *"wishes to join you"* e depois nada | Toque em **Allow join** mais rápido (10 segundos) |
 | Mesma casa, mas não se veem | Os dois no **mesmo** Wi-Fi (não um na rede de convidados). Ou liguem **Jogar pela internet** nos dois |
@@ -291,6 +291,16 @@ Para ter mais chance, **os dois** digitam o endereço do outro.
 </details>
 
 Como funciona por dentro, portas e privacidade: **[a página técnica](docs/ONLINE.pt-BR.md)**.
+
+## Novidades da 2.2
+
+- 💬 **Balões limpos**: sem chiado colorido nem blocos em volta dos balões e botões.
+- 💾 **Salvamento corrigido**: a mensagem de que as alterações do perfil não puderam ser salvas aparecia com o save certo. O jogo não o descarta mais.
+- 🌐 **Mais fácil se encontrar em casa**: também com VPN no PC, Firewall do Windows rígido ou Wi-Fi que bloqueia anúncios. Nada para mudar no roteador.
+- 🎮 **O Dive In funciona sem nenhuma fase na sua Comunidade.**
+- 🏷️ **Endereço do amigo**: o menu avisa quando você digitou o seu próprio por engano.
+
+**Os dois jogadores precisam da 2.2.** No PC, rode o novo conversor de novo. No Thor, instale o novo `.apk` por cima. Seus saves ficam.
 
 ## Novidades da 2.1
 
@@ -330,7 +340,7 @@ Como funciona por dentro, portas e privacidade: **[a página técnica](docs/ONLI
 
 <img src="docs/images/wifi-play.jpg" alt="Dois jogadores na mesma fase: o Thor e a versão de Mac, no mesmo Wi-Fi" width="70%">
 
-- 🎮 **Jogue junto**, Thor com Thor ou com a versão de PC / Mac. Os dois no jogo: um toca **Mergulhar!** (Dive In) no planeta Comunidade, o outro recebe *"wishes to join you"* e toca **Allow join**. O Mergulhar precisa de ao menos uma fase na sua Comunidade (publique ou importe uma).
+- 🎮 **Jogue junto**, Thor com Thor ou com a versão de PC / Mac. Os dois no jogo: um toca **Mergulhar!** (Dive In) no planeta Comunidade, o outro recebe *"wishes to join you"* e toca **Allow join**.
   - 📶 **Mesmo Wi-Fi**: funciona direto, sem internet.
   - 🌐 **Pela internet** (novo): na tela de baixo, a engrenagem e depois a aba **Online**. Os dois ligam **Jogar pela internet**, digitam o mesmo **Código da sala** e reiniciam o jogo. Sem servidor e sem Sony: os dois Thors se acham direto. Alguns roteadores e redes de celular não deixam passar.
 - 🏷️ **Nomes acima dos Sackboys** de quem joga com você: pequenos, na cor de cada jogador, menores quando a câmera está longe. Liga/desliga na aba **Online**, onde você também escolhe **Seu nome**.

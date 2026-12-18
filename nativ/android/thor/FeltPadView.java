@@ -376,7 +376,7 @@ public class FeltPadView extends View {
                 row(c, 0, tr(Lang.ADDR), dht != 0 && !netPub.isEmpty() ? tr(Lang.ADDR_NOTE) : tr(Lang.ADDR_NONE), dht != 0 && !netPub.isEmpty() ? netPub : "\u2026", -1);
                 if (!showHow) {
                     final String fr = friends();
-                    row(c, 1, tr(Lang.FRIEND), tr(Lang.FRIEND_NOTE), fr.isEmpty() ? "\u2014" : fr, -1);
+                    row(c, 1, tr(Lang.FRIEND), tr(ownAddress(fr) ? Lang.FRIEND_OWN : Lang.FRIEND_NOTE), fr.isEmpty() ? "\u2014" : fr, -1);
                     final int up = ThorBridge.getInt("online_upnp", 1);
                     row(c, 2, tr(Lang.UPNP), dht != 0 && up != 0 && netUpnp == 2 ? tr(Lang.UPNP_OPEN) : dht != 0 && up != 0 && netUpnp == 3 ? tr(Lang.UPNP_NO) : dht != 0 && up != 0 && netUpnp == 1 ? tr(Lang.UPNP_ASKING) : tr(Lang.UPNP_NOTE), null, up);
                     row(c, 3, tr(Lang.HOW_ROW), tr(Lang.HOW_ROW_NOTE), "?", -1);
@@ -607,6 +607,12 @@ public class FeltPadView extends View {
         }
     }
     private static String friends() { String v; try { v = ThorBridge.getString("online_peers", ""); } catch (UnsatisfiedLinkError e) { v = ""; } return v == null ? "" : v; }
+    /* a friend's address that is this player's own (typed by the first PC tester, 2026-12-18: nobody can answer there) */
+    private boolean ownAddress(String fr) {
+        final String mine = netPub.split(":")[0]; if (mine.isEmpty()) return false;
+        for (String p : fr.split("[, ]+")) if (p.split(":")[0].equals(mine)) return true;
+        return false;
+    }
     /* the Community page: the first row imports, a level's row exports it, the last (with more than four) turns the page */
     private void chooseLevel(int i) {
         if (i == 0) { levelsSaid = null; saving = false; if (ThorBottom.importLevel != null) { remember(); ThorBottom.levelsChanged = levelsBack; ThorBottom.importLevel.run(); } return; }

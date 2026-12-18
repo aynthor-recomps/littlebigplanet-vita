@@ -23,6 +23,7 @@
 - [Download](#download)
 - [How to install](#how-to-install)
 - [Play online](#play-online): same Wi-Fi or the internet, step by step
+- [New in 2.2](#new-in-22)
 - [New in 2.1](#new-in-21)
 - [New in 2.0.1](#new-in-201)
 - [New in 2.0: play on a Windows PC](#new-in-20-play-on-a-windows-pc)
@@ -191,7 +192,6 @@ Both players need:
 
 - ✅ **The game open at the same time.** You can't join someone whose game is closed.
 - ✅ **The latest version** of this port, on both.
-- ✅ **At least one level in the Community.** Dive In looks there. Make one on your moon and publish it, or import a friend's `.zip` (settings → **Community**).
 - ✅ **Different names** (settings → **Online** → **Your name**).
 
 **Where the Online settings are**
@@ -274,7 +274,7 @@ For the best chance, **both** of you type the other's address.
 
 | Problem | Try this |
 |:--|:--|
-| Dive In searches forever | Both on the **Community** planet at the same time, and at least one level in your Community |
+| Dive In searches forever | Both games open, and the PC or Thor menu says **Connected to** your friend. Both on the latest version |
 | Your friend never shows up | Same **Room code** on both? Both games open **right now**? |
 | *"wishes to join you"*, then nothing | Tap **Allow join** faster (10 seconds) |
 | Same house, but you don't see each other | Both on the **same** Wi-Fi (not one on the guest network). Or turn on **Play over the internet** on both |
@@ -289,6 +289,16 @@ For the best chance, **both** of you type the other's address.
 </details>
 
 How it works inside, ports, and privacy: **[the technical page](docs/ONLINE.md)**.
+
+## New in 2.2
+
+- 💬 **Clean speech bubbles**: no more coloured noise or blocks around bubbles and buttons.
+- 💾 **Saving fixed**: *"Recent changes to your profile could not be saved"* came up with a good save. The game no longer throws it away.
+- 🌐 **Players find each other more easily at home**: also with a VPN on the PC, a strict Windows Firewall, or Wi-Fi that blocks announcements. Nothing to change on the router.
+- 🎮 **Dive In works with no level in your Community.**
+- 🏷️ **Friend's address**: the menu tells you when you typed your own by mistake.
+
+**Both players need 2.2.** On the PC, run the new converter again. On the Thor, install the new `.apk` over the old one. Your saves stay.
 
 ## New in 2.1
 
@@ -328,7 +338,7 @@ How it works inside, ports, and privacy: **[the technical page](docs/ONLINE.md)*
 
 <img src="docs/images/wifi-play.jpg" alt="Two players in the same level: the Thor and the Mac version, on the same Wi-Fi" width="70%">
 
-- 🎮 **Play together**, Thor with Thor or with the PC / Mac version. Both in the game: one taps **Dive In!** on the Community planet, the other gets *"wishes to join you"* and taps **Allow join**. Dive In needs at least one level in your Community (publish or import one).
+- 🎮 **Play together**, Thor with Thor or with the PC / Mac version. Both in the game: one taps **Dive In!** on the Community planet, the other gets *"wishes to join you"* and taps **Allow join**.
   - 📶 **Same Wi-Fi**: works as it is, no internet.
   - 🌐 **Over the internet** (new): on the bottom screen, the cog, then the **Online** tab. Both turn on **Play over the internet**, type the same **Room code**, and restart the game. No server and no Sony: the two Thors find each other directly. Some routers and mobile networks don't let that through.
 - 🏷️ **Names above the Sackboys** of the others playing with you: small, in each player's colour, smaller when the camera is far. On/off in the **Online** tab, where you can also choose **Your name**.

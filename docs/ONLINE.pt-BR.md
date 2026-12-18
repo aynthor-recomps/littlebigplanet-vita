@@ -15,7 +15,7 @@ O passo a passo está no [README](../README.pt-BR.md#jogar-online). Esta página
 
 ## Como dois jogos se acham
 
-- **Na mesma rede:** cada jogo chama na rede local a cada segundo (UDP 36580, grupo multicast `239.255.86.80`), e os outros respondem. Nada sai de casa.
+- **Na mesma rede:** cada jogo chama na rede local a cada segundo (UDP 36580, grupo multicast `239.255.86.80`), e os outros respondem. Ele chama em todas as redes do aparelho (uma VPN não esconde a de casa); enquanto não há ninguém conectado, também chama cada endereço da rede de casa (UDP 36581), para Wi-Fi ou firewall que bloqueia a chamada. Nada sai de casa.
 - **Pela internet:** cada jogo se anuncia na **DHT do BitTorrent**, um grande diretório público que muitos programas usam para se achar, sob uma chave feita da identificação do jogo. Depois pergunta à DHT quem mais se anunciou lá. Quando dois jogos ficam sabendo um do outro, os dois mandam pacotes um para o outro no mesmo momento. Isso abre uma porta nos dois roteadores ("hole punching").
 - **Endereço de um amigo:** o jogo também manda pacotes direto para cada endereço digitado em **Endereço de um amigo**, a cada 2 segundos, até um responder.
 - **A porta do roteador:** com **Abrir a porta do roteador sozinho** ligado (o padrão), o jogo pede ao roteador de casa para encaminhar a porta dele (UPnP), enquanto o jogo pela internet está ligado. Com a porta encaminhada, os outros jogos chegam ao seu direto, até de redes onde o hole punching falha.
