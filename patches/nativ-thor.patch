@@ -921,7 +921,7 @@ index eecb588..268c57e 100644
  		pthread_mutex_lock(&ws_m); if (ws_n < WS_MAX) ws_threads[ws_n++] = t; pthread_mutex_unlock(&ws_m);
  		ws_me = t;
 diff --git a/runtime/gfx/display.c b/runtime/gfx/display.c
-index 0b73988..a350e55 100644
+index 0b73988..b49934a 100644
 --- a/runtime/gfx/display.c
 +++ b/runtime/gfx/display.c
 @@ -716,6 +716,9 @@ static int play_motion(float a[3], float g[3], float q[4]) {   /* the latest rec
@@ -942,7 +942,20 @@ index 0b73988..a350e55 100644
  		WR32(p + 8, b);
  		WR8(p + 12, st[0]); WR8(p + 13, st[1]); WR8(p + 14, st[2]); WR8(p + 15, st[3]);
  		/* RECOMP_INPUT="from-to:mask,...": buttons held over frame ranges (hex Vita masks: 4000
-@@ -981,6 +985,59 @@ static void basic_update(const float a[3]) {
+@@ -905,8 +909,10 @@ static void h_touch_peek(Cpu *c) {   /* (port, SceTouchData *, count) */
+ static void h_touch_read(Cpu *c) { read_wait(&touch_read_edge[A0 & 1]); h_touch_peek(c); }
+ static void h_touch_panel_info(Cpu *c) {   /* front panel 0..1919 x 0..1087; back 0..1919 x 108..889 (its 1920x782 rows sit inside the front's range) */
+ 	memset(G(A1), 0, 0x30);
+-	WR16(A1, 0); WR16(A1 + 2, A0 ? 108 : 0); WR16(A1 + 4, 1919); WR16(A1 + 6, A0 ? 889 : 1087);
+-	WR16(A1 + 8, 0); WR16(A1 + 10, A0 ? 108 : 0); WR16(A1 + 12, 1919); WR16(A1 + 14, A0 ? 889 : 1087);
++	extern int window_rear_y0(void), window_rear_y1(void);   /* (LittleBigPlanet on a computer: the whole height, window.c) */
++	const int y0 = A0 ? window_rear_y0() : 0, y1 = A0 ? window_rear_y1() : 1087;
++	WR16(A1, 0); WR16(A1 + 2, y0); WR16(A1 + 4, 1919); WR16(A1 + 6, y1);
++	WR16(A1 + 8, 0); WR16(A1 + 10, y0); WR16(A1 + 12, 1919); WR16(A1 + 14, y1);
+ 	RET(0);
+ }
+ /* sceDisplayGetRefreshRate(float *): the panel's nominal rate, 59.94 Hz, as the SDK reports it (a
+@@ -981,6 +987,59 @@ static void basic_update(const float a[3]) {
   * vectors' length jump 1 -> 0 -> 1, twice in a row: its "shake" gesture, which can dismiss a touch prompt
   * (the machete minigame's, 2026-10-12) */
  static void ms_put_f(uint8_t *b, uint32_t off, float v) { memcpy(b + off, &v, 4); }
@@ -1002,7 +1015,7 @@ index 0b73988..a350e55 100644
  static void h_motion_state(Cpu *c) {
  	if (!motion_on) { RET(0x80360206u); return; }   /* SCE_MOTION_ERROR_NOT_SAMPLING */
  	if (!A0) { RET(0x80360200u); return; }   /* SCE_MOTION_ERROR_DATA_INVALID */
-@@ -988,6 +1045,7 @@ static void h_motion_state(Cpu *c) {
+@@ -988,6 +1047,7 @@ static void h_motion_state(Cpu *c) {
  	uint8_t b[0xf8]; memset(b, 0, sizeof b);
  	uint32_t t32 = (uint32_t)t; memcpy(b, &t32, 4); memcpy(b + 200, &t, 8);
  	float a[3], g[3], q[4];
@@ -1599,7 +1612,7 @@ index 8226b9c..17610b0 100644
  /* present: a readback the GPU has not finished and that present would wait for (gfx_gpu.c readbacks_complete_at_present:
   * RECOMP_GPU_READBACK_AGE presents old) is waited for BEFORE the lock is taken, so the render thread keeps recording the
 diff --git a/runtime/gfx/gfx_gpu.c b/runtime/gfx/gfx_gpu.c
-index 6d364ff..d7c6b56 100644
+index 6d364ff..4c81b0c 100644
 --- a/runtime/gfx/gfx_gpu.c
 +++ b/runtime/gfx/gfx_gpu.c
 @@ -370,6 +370,10 @@ void *gfx_gpu_create_device(void) {
@@ -1773,7 +1786,25 @@ index 6d364ff..d7c6b56 100644
  		if (j->pj.vse && j->pj.vse->low) { j->pj.vse->low = 0; bq_promote_locked(j->pj.vse, 0); }
  		if (j->pj.fse && j->pj.fse->low) { j->pj.fse->low = 0; bq_promote_locked(j->pj.fse, 0); }
  		return;
-@@ -1287,6 +1391,13 @@ static void tring_end(SDL_GPUCommandBuffer *cmd, uint32_t lo, uint32_t hi) {   /
+@@ -1187,7 +1291,16 @@ static int tex_wide(uint32_t format) {
+  * 0.05% of the frame. RECOMP_GPU_NO_BC=1 is the exact path. Other GPUs' decoders differ again.
+  * Returns the SDL format, or INVALID when this texture takes the decode path. */
+ static SDL_GPUTextureFormat tex_bc_format(const GfxTexture *t, int cube) {
+-	static int off = -1; if (off < 0) off = getenv("RECOMP_GPU_NO_BC") != 0;   /* RECOMP_GPU_NO_BC=1: decode every BC texture on the CPU, as before (an A/B check) */
++	static int off = -1;
++	if (off < 0) {   /* RECOMP_GPU_NO_BC=1: decode every BC texture on the CPU, as before (an A/B check); RECOMP_GPU_BC=1 the GPU's own */
++		off = getenv("RECOMP_GPU_NO_BC") != 0;
++#ifdef _WIN32
++		/* (Windows: on the CPU by default, as the Thor does -- an NVIDIA card drew the transparent texels of LittleBigPlanet's
++		 * UI textures, the junk colours of their blocks, around every bubble and button; Metal, MoltenVK and the decoder don't) */
++		if (!getenv("RECOMP_GPU_BC")) off = 1;
++#endif
++		if (off) fprintf(stderr, "    gpu: BC textures decoded on the CPU (RECOMP_GPU_BC=1: the GPU's own)\n");
++	}
+ 	static int supported[4][2];   /* [format][cube]: 0 unknown, 1 yes, 2 no -- SDL_GPUTextureSupportsFormat once each */
+ 	uint32_t base = t->format >> 24;
+ 	if (off || base < 0x85 || base > 0x88 || ((t->format >> 12) & 7)) return SDL_GPU_TEXTUREFORMAT_INVALID;
+@@ -1287,6 +1400,13 @@ static void tring_end(SDL_GPUCommandBuffer *cmd, uint32_t lo, uint32_t hi) {   /
  static void upload_texture(TexEntry *e, const GfxTexture *t) {
  	int cube = ((t->u_mode >> 4) & 3) == 3, levels = cube ? gfx_texture_cube_levels(t) : gfx_texture_levels(t), layers = cube ? 6 : 1;
  	const int had_mips = e->levels > 1;
@@ -1787,7 +1818,7 @@ index 6d364ff..d7c6b56 100644
  	e->chash = hash_bytes(G(t->data), e->span); e->levels = levels;   /* what the GPU texture holds (~10 us for 256 KB) */
  	int wide = tex_wide(t->format); uint32_t bpp = wide ? 16 : 4;
  	batch_retire(e->tex, "texture re-upload");   /* its own command buffer runs before the pending draws that sampled the old content */
-@@ -1373,7 +1484,8 @@ decode:
+@@ -1373,7 +1493,8 @@ decode:
  		SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
  		if (!xb || nxb >= 6 * 16) break;
  		xbs[nxb++] = xb;
@@ -1797,7 +1828,7 @@ index 6d364ff..d7c6b56 100644
  		t_up_xfer += us_now() - tx0;
  		SDL_GPUTextureTransferInfo src = { .transfer_buffer = xb, .pixels_per_row = lv.width, .rows_per_layer = lv.height };
  		SDL_GPUTextureRegion dst = { .texture = e->tex, .mip_level = (Uint32)l, .layer = (Uint32)f, .w = lv.width, .h = lv.height, .d = 1 };
-@@ -1541,7 +1653,7 @@ static TexEntry *get_texture(const GfxTexture *t) {
+@@ -1541,7 +1662,7 @@ static TexEntry *get_texture(const GfxTexture *t) {
  			}
  			tex_bytes -= e->bytes;
  			batch_retire(e->tex, "texture released");   /* its samplers go too: they are only bound with it */
@@ -1806,7 +1837,7 @@ index 6d364ff..d7c6b56 100644
  			for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (e->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), e->samp[a][b][c][d]);
  			free(e->ph);
  		}
-@@ -1825,7 +1937,8 @@ static int fetch_blit(void) {
+@@ -1825,7 +1946,8 @@ static int fetch_blit(void) {
  static int present_nosync(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_GPU_PRESENT_NOSYNC"); v = e && *e && *e != '0'; } return v; }
  static void render_scale_init(void) {
  	static int done; if (done) return; done = 1;
@@ -1816,7 +1847,7 @@ index 6d364ff..d7c6b56 100644
  	if (n < 1) n = 1; if (n > RSCALE_MAX) n = RSCALE_MAX;
  	if (getenv("RECOMP_GFX_CHECK")) n = 1;
  	rscale = n; rscale_x = want_rscale_x(n); metrics_set_render_scale(n);
-@@ -1889,12 +2002,12 @@ static int trace_sync(void) {   /* RECOMP_GPU_TRACE_SYNC=1: every sync, flush an
+@@ -1889,12 +2011,12 @@ static int trace_sync(void) {   /* RECOMP_GPU_TRACE_SYNC=1: every sync, flush an
   * the depth-only scratch target, aborted in SDL's pending-destroy list (pointer being freed was not
   * allocated) */
  static void target_release(TargetEntry *e) {
@@ -1835,7 +1866,7 @@ index 6d364ff..d7c6b56 100644
  	e->color = e->fetch_copy = e->lo = e->snap = e->depth = e->own_depth = e->mv = 0;
  }
  /* FSR upscaling (M4, RECOMP_FSR_RENDER=<n> below the render scale): the main target -- by its address and size, last
-@@ -2040,7 +2153,13 @@ static void target_upload_from_guest(TargetEntry *e) {
+@@ -2040,7 +2162,13 @@ static void target_upload_from_guest(TargetEntry *e) {
  	if (!bytes) floats_to_texels(e->kind, f, raw, npx);
  	SDL_GPUTransferBufferCreateInfo xci = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = n };
  	SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
@@ -1850,7 +1881,7 @@ index 6d364ff..d7c6b56 100644
  	free(f); free(raw);
  	SDL_GPUTexture *up = TSCALED(e) && target_lo(e) ? e->lo : e->color;   /* scaled: the 1x copy, then each pixel replicated up */
  	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu()); SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
-@@ -2065,6 +2184,11 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
+@@ -2065,6 +2193,11 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
  	uint32_t npx = e->width * e->height, n = kind_bytes(e->kind) * npx;
  	SDL_GPUTransferBufferCreateInfo xci = { .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = n };
  	SDL_GPUTransferBuffer *xb = SDL_CreateGPUTransferBuffer(gpu(), &xci);
@@ -1862,7 +1893,7 @@ index 6d364ff..d7c6b56 100644
  	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu());
  	SDL_GPUTexture *down = e->color;
  	if (TSCALED(e) && target_lo(e)) {   /* scaled: one sample of each pixel's n x n block, into the 1x copy (nearest: the guest's bytes are a sample, not a blend -- a packed G-buffer averaged is garbage) */
-@@ -2079,8 +2203,8 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
+@@ -2079,8 +2212,8 @@ static void target_download_texels(TargetEntry *e, float *out, uint8_t *raw) {
  	SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
  	SDL_WaitForGPUFences(gpu(), true, &fence, 1); SDL_ReleaseGPUFence(gpu(), fence);
  	const uint8_t *map = SDL_MapGPUTransferBuffer(gpu(), xb, false);
@@ -1873,7 +1904,7 @@ index 6d364ff..d7c6b56 100644
  	SDL_ReleaseGPUTransferBuffer(gpu(), xb);
  }
  /* an 8-bit target whose guest format is the GPU texture's own byte layout (gfx_target_plain_rgba8): guest memory takes the
-@@ -2188,6 +2312,7 @@ static void pipeline_build(PipeJob *j) {
+@@ -2188,6 +2321,7 @@ static void pipeline_build(PipeJob *j) {
  	if (mtl_archive_on) mtl_archive_want_clear();   /* (if SDL made none) */
  #endif
  	uint64_t dt = us_now() - tpb0; __atomic_add_fetch(&t_pipe_build, dt, __ATOMIC_RELAXED); __atomic_add_fetch(&n_pipe_builds, 1, __ATOMIC_RELAXED);
@@ -1881,7 +1912,7 @@ index 6d364ff..d7c6b56 100644
  	if (hitch_log() && (dt > 300 || j->async) && !j->p->prebuilt) fprintf(stderr, "    gpu hitch: pipeline %#x/%#x created in %.2f ms%s\n", j->vprog, j->fprog, dt / 1e3, j->async ? " (by a worker)" : "");
  	if (!pp) fprintf(stderr, "    gpu: pipeline %#x/%#x: %s\n", j->vprog, j->fprog, SDL_GetError());
  	j->p->pipe = pp;
-@@ -2277,12 +2402,12 @@ static void pipe_create_info(const GfxDraw *d, const ShaderEntry *vs, const Shad
+@@ -2277,12 +2411,12 @@ static void pipe_create_info(const GfxDraw *d, const ShaderEntry *vs, const Shad
  		bs.alpha_blend_op = conv_blendop(af);
  	}
  	if (fs->fzero) {   /* a FRAGCOLOR program's blend-unit variant (gfx_gpu_draw: no GXM blend of its own): the module outputs X (and 1 - K), the target supplies the colour it read */
@@ -1897,7 +1928,7 @@ index 6d364ff..d7c6b56 100644
  	}
  	/* SceGxmColorMask (A=1 R=2 G=4 B=8) -> SDL_GPUColorComponentFlags (R=1 G=2 B=4 A=8); forced to
  	 * nothing when the fragment program itself is disabled (depth/stencil still ran, above) */
-@@ -2440,8 +2565,8 @@ static DepthEntry *depth_entry_for(const GfxTarget *t, int sx, int sy, int *fres
+@@ -2440,8 +2574,8 @@ static DepthEntry *depth_entry_for(const GfxTarget *t, int sx, int sy, int *fres
  		}
  	}
  	DepthEntry *d = slot ? slot : oldest;
@@ -1908,7 +1939,7 @@ index 6d364ff..d7c6b56 100644
  	memset(d, 0, sizeof *d); d->key = key; d->w = t->stride; d->h = t->height; d->sx = (uint8_t)sx; d->sy = (uint8_t)sy; d->ds_stride = t->ds_stride ? t->ds_stride : t->stride; d->fmt = t->ds_format; d->type = t->ds_type; d->msx = mx; d->msy = my; d->used = ++depthg_clock; d->gen = d->zgen = ++write_clock;
  	d->tex = depth_texture(d);
  	if (fresh) *fresh = 1;
-@@ -2631,7 +2756,7 @@ static TargetEntry *scratch_target(const GfxTarget *t) {
+@@ -2631,7 +2765,7 @@ static TargetEntry *scratch_target(const GfxTarget *t) {
  	TargetEntry *e = &scratch_entry;
  	uint8_t sx, sy; target_scale(t->width, t->height, &sx, &sy);
  	if (!e->color || e->width != t->stride || e->height != t->height || e->sx != sx || e->sy != sy) {
@@ -1917,7 +1948,7 @@ index 6d364ff..d7c6b56 100644
  		memset(e, 0, sizeof *e); e->width = t->stride; e->height = t->height; e->kind = TK_U8; e->sx = sx; e->sy = sy;
  		SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = kind_format(e->kind), .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
  			.width = TSX(e, e->width), .height = TSY(e, e->height), .layer_count_or_depth = 1, .num_levels = 1, .sample_count = SDL_GPU_SAMPLECOUNT_1 };
-@@ -4127,7 +4252,7 @@ static TexEntry *view_entry(const GfxTexture *tex, SDL_GPUTextureFormat vfmt, in
+@@ -4127,7 +4261,7 @@ static TexEntry *view_entry(const GfxTexture *tex, SDL_GPUTextureFormat vfmt, in
  	if (nviews < MAXVIEW) v = &views[nviews++];
  	else { v = &views[0]; for (int i = 1; i < MAXVIEW; i++) if (views[i].used < v->used) v = &views[i];
  		batch_retire(v->tex, "view released");
@@ -1926,7 +1957,7 @@ index 6d364ff..d7c6b56 100644
  		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]); }
  	memset(v, 0, sizeof *v); v->addr = tex->data; v->format = tex->format; v->width = tex->width; v->height = tex->height; v->layout = layout; v->used = ++tex_clock; v->vfmt = vfmt; v->sx = (uint8_t)sx; v->sy = (uint8_t)sy;
  	SDL_GPUTextureCreateInfo tci = { .type = SDL_GPU_TEXTURETYPE_2D, .format = vfmt, .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-@@ -4218,7 +4343,13 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
+@@ -4218,7 +4352,13 @@ static TexEntry *target_view(const GfxTexture *tex, TargetEntry **exact) {
  		if (scene_snap) snap = 1;
  		else if (!scene_entry->self_read) { scene_entry->self_read = 1; fprintf(stderr, "    gpu: target %#x %ux%u read under its own draw (texture %#x %ux%u, draw clip %d,%d-%d,%d): its scenes start from guest memory\n", scene_entry->addr, scene_entry->width, scene_entry->height, tex->data, tex->width, tex->height, cur_wx0, cur_wy0, cur_wx1, cur_wy1); }
  	}
@@ -1941,7 +1972,7 @@ index 6d364ff..d7c6b56 100644
  	TargetEntry *best = 0; DepthEntry *dbest = 0;
  	for (int ti = 0; ti < ntargets; ti++) {   /* the newest target holding the texture's first texel */
  		TargetEntry *te2 = &targets[ti]; if (!te2->color) continue;
-@@ -4490,7 +4621,13 @@ static void fetch_apply(struct FetchJob *f, BatchEvent *e) {
+@@ -4490,7 +4630,13 @@ static void fetch_apply(struct FetchJob *f, BatchEvent *e) {
  	n_fetch_narrowed++;
  }
  static void fetch_narrow(const GfxDraw *d, const ShaderEntry *vs, BatchEvent *e, uint32_t vw, int sx0, int sy0, int sx1, int sy1) {
@@ -1956,7 +1987,7 @@ index 6d364ff..d7c6b56 100644
  	if (fn_threads < 0) {
  		const char *v = getenv("RECOMP_FETCH_BBOX_THREADS"); int nc = plat_cpu_count() / 2; fn_threads = v ? atoi(v) : nc < 1 ? 1 : nc > 4 ? 4 : nc;
  		for (int i = 0; i < fn_threads; i++) { pthread_t t; if (pthread_create(&t, 0, fn_worker, 0)) { fn_threads = i; break; } pthread_detach(t); }
-@@ -5330,7 +5467,14 @@ static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burs
+@@ -5330,7 +5476,14 @@ static uint64_t build_wait_total;   /* (atomic) all the waits so far, ns: a burs
  static void build_wait(const int *pending) {
  	uint64_t t0 = us_now();
  	if (__atomic_load_n(pending, __ATOMIC_ACQUIRE)) __atomic_store_n(&build_wait_since, SDL_GetTicksNS() | 1, __ATOMIC_RELAXED);
@@ -1971,7 +2002,7 @@ index 6d364ff..d7c6b56 100644
  	const uint64_t w0 = __atomic_exchange_n(&build_wait_since, 0, __ATOMIC_RELAXED);
  	if (w0) __atomic_add_fetch(&build_wait_total, SDL_GetTicksNS() - w0, __ATOMIC_RELAXED);
  	t_shader += us_now() - t0;
-@@ -5848,9 +5992,57 @@ static void prep_update(void) {   /* each warm-up step: the rate, and whether to
+@@ -5848,9 +6001,64 @@ static void prep_update(void) {   /* each warm-up step: the rate, and whether to
  		__atomic_store_n(&prep_state, PREP_CARD, __ATOMIC_RELEASE); prep_workers(1);
  	} else { fprintf(stderr, "    gpu: shader prep: %u of %d builds in %.1f s, about %.0f s left: no card\n", b, prep_total, el, eta); __atomic_store_n(&prep_state, PREP_QUIET, __ATOMIC_RELEASE); }
  }
@@ -1984,7 +2015,14 @@ index 6d364ff..d7c6b56 100644
 +static int hold_state, hold_total, hold_n;   /* (atomic) 0 off, 1 holding, 2 let go of early */
 +static void *pipe_cache_save(void *a) { char b[24]; snprintf(b, sizeof b, "%u", (unsigned)(uintptr_t)a); SDL_SetHint("SDL_VULKAN_PIPELINE_CACHE_SAVE", b); return 0; }
 +void gfx_gpu_hold_tick(void) {
-+#ifdef __ANDROID__
++	{	/* (a handheld's, and LittleBigPlanet's on a computer too -- RECOMP_LBP_MENU: things popping in and out as their shaders
++		 * were built behind play, the first PC tester's "it flickers ... not like the preloading on the Thor", 2026-12-17) */
++		extern int window_lbp_pc(void);
++#ifndef __ANDROID__
++		if (!window_lbp_pc()) return;
++#endif
++	}
++	{
 +	extern int window_active(void); extern int settings_int(const char *, int);
 +	static uint32_t saved, draws; static uint64_t many_t, free_t, idle_t, hold_t, save_t, rate_t;
 +	{	/* RECOMP_HOLD_DEMO=seconds: the loading picture's own test -- up that long, then that long away, over and over */
@@ -2019,7 +2057,7 @@ index 6d364ff..d7c6b56 100644
 +		saved = done; save_t = now; pthread_t t;
 +		if (!pthread_create(&t, 0, pipe_cache_save, (void *)(uintptr_t)done)) pthread_detach(t);
 +	}
-+#endif
++	}
 +}
  /* the overlay's view: 0 nothing to show, 1 the card, 2 skipped (building behind the game: the corner line), 3 just
   * finished after showing either (once); done / total builds, seconds left (< 0: not known yet) */
@@ -2029,7 +2067,7 @@ index 6d364ff..d7c6b56 100644
  	const int st = __atomic_load_n(&prep_state, __ATOMIC_ACQUIRE);
  	const int d = (int)__atomic_load_n(&prep_built, __ATOMIC_RELAXED);
  	*total = prep_total; *done = d < prep_total ? d : prep_total;
-@@ -5859,12 +6051,27 @@ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
+@@ -5859,12 +6067,27 @@ int gfx_gpu_shader_prep(int *done, int *total, double *eta_s) {
  	return st == PREP_CARD ? 1 : st == PREP_BACKGROUND ? 2 : 0;
  }
  void gfx_gpu_shader_prep_skip(void) {   /* the card's Skip (any thread): the game goes on, the builds behind it */
@@ -2059,7 +2097,7 @@ index 6d364ff..d7c6b56 100644
  }
  static void warm_recipes_done(void) {   /* the recipes' warm-up is queued: the predicted shaders next, or done */
  	prep_finish();
-@@ -5992,7 +6199,7 @@ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
+@@ -5992,7 +6215,7 @@ void gfx_gpu_build_status(double *wait_ms, double *total_ms, int *inflight) {
  }
  void gfx_gpu_draw(const GfxDraw *d) {
  	if (!gpu() || !scene_entry) { if (!gpu() || scene_soft) gfx_soft_draw(d); return; }   /* (no target and no software scene: nothing begun to draw into -- dropped) */
@@ -2068,7 +2106,7 @@ index 6d364ff..d7c6b56 100644
  	if (ao_scene) ao_note_draw(d);   /* the main scene's camera, for its ambient occlusion */
  	if (d->clip_mode == 0x40000000u) return;   /* SCE_GXM_REGION_CLIP_ALL: nothing drawn (gfx_soft.c's record_tri agrees); scene_first_draw untouched so the next real draw still clears if it's the scene's first */
  	/* SCE_GXM_PRIMITIVE_POINTS: point sprites, expanded to quads on the CPU by gfx_soft.c's
-@@ -6077,16 +6284,18 @@ void gfx_gpu_draw(const GfxDraw *d) {
+@@ -6077,16 +6300,18 @@ void gfx_gpu_draw(const GfxDraw *d) {
  	/* fetch mode 1 (no framebuffer read: Vulkan) and a FRAGCOLOR program whose use of the colour it reads is a
  	 * blend the blend unit can do (usse_fragment_fb_blend -- Uncharted's deferred lights add into the HDR target,
  	 * its particles alpha-blend into it in the shader): that variant and blend, instead of a copy of the whole
@@ -2091,7 +2129,7 @@ index 6d364ff..d7c6b56 100644
  		for (int i = 0; i < ntold; i++) if (told[i] == h) seen = 1;
  		if (!seen && ntold < 64) { told[ntold++] = h; fprintf(stderr, "    gpu: fragment %#x reads the framebuffer and %s blending, no copy\n", d->fprog, what[g_fzero_draw]); }
  	}
-@@ -6632,13 +6841,13 @@ static void apply_render_scale(int n) {
+@@ -6632,13 +6857,13 @@ static void apply_render_scale(int n) {
  	target_release(&scratch_entry); memset(&scratch_entry, 0, sizeof scratch_entry);
  	for (int i = 0; i < MAXDEPTHG; i++) {
  		DepthEntry *d = &depthsg[i];
@@ -2108,7 +2146,7 @@ index 6d364ff..d7c6b56 100644
  		for (int a = 0; a < 4; a++) for (int b = 0; b < 2; b++) for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) if (v->samp[a][b][c][d]) SDL_ReleaseGPUSampler(gpu(), v->samp[a][b][c][d]);
  		memset(v, 0, sizeof *v);
  	}
-@@ -6785,6 +6994,7 @@ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pi
+@@ -6785,6 +7010,7 @@ void gfx_gpu_present(uint32_t base, uint32_t width, uint32_t height, uint32_t pi
  	}
  	gpu_frame_no++;   /* textures are re-checked against guest memory from here on */
  	if (gpu()) recipes_step();
@@ -3725,10 +3763,28 @@ index 353eecc..792387a 100644
  	{0, 0},
  };
 diff --git a/runtime/net/net.c b/runtime/net/net.c
-index e533607..9bd6b53 100644
+index e533607..553f4f6 100644
 --- a/runtime/net/net.c
 +++ b/runtime/net/net.c
-@@ -169,12 +169,23 @@ void net_set_guest_errno(int host_errno) { WR32(errno_addr(), (uint32_t)vita_err
+@@ -116,7 +116,16 @@ int net_blocked(const char *host) {
+ 	size_t hl = strlen(host);
+ 	for (size_t i = 0; i < sizeof sony / sizeof *sony; i++) {
+ 		size_t dl = strlen(sony[i]);
+-		if (hl >= dl && !strcasecmp(host + hl - dl, sony[i]) && (hl == dl || host[hl - dl - 1] == '.')) { fprintf(stderr, "    net: %s is Sony's: not contacted\n", host); return 1; }
++		if (hl >= dl && !strcasecmp(host + hl - dl, sony[i]) && (hl == dl || host[hl - dl - 1] == '.')) {
++			/* (logged once a host: the game asks again and again -- 371 lines in the first PC tester's log) */
++			static char said[8][96]; static int nsaid; static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER; int seen = 0;
++			pthread_mutex_lock(&m);
++			for (int k = 0; k < nsaid; k++) if (!strcmp(said[k], host)) seen = 1;
++			if (!seen && nsaid < 8) snprintf(said[nsaid++], sizeof *said, "%s", host);
++			pthread_mutex_unlock(&m);
++			if (!seen) fprintf(stderr, "    net: %s is Sony's: not contacted (said once)\n", host);
++			return 1;
++		}
+ 	}
+ 	return 0;
+ }
+@@ -169,12 +178,23 @@ void net_set_guest_errno(int host_errno) { WR32(errno_addr(), (uint32_t)vita_err
  
  /* ---- sockets: Vita ids 1.. over host descriptors */
  #define MAXSOCK 256
@@ -3753,7 +3809,7 @@ index e533607..9bd6b53 100644
  static int sock_fd(uint32_t id) { return id > 0 && id < MAXSOCK && socks[id].used ? socks[id].fd : -1; }
  int net_socket_fd(uint32_t id) { return sock_fd(id); }
  
-@@ -408,21 +419,22 @@ static void h_net_socket(Cpu *c) {   /* (name, domain, type, protocol) */
+@@ -408,21 +428,22 @@ static void h_net_socket(Cpu *c) {   /* (name, domain, type, protocol) */
  	uint16_t lport = 0;
  	/* P2P: the loopback socket its port's mux delivers to; raw ICMP (np_matching2's signaling opens one and gives up
  	 * without it): one that sends nowhere and hears nothing, as on a network that answers no pings */
@@ -3780,7 +3836,7 @@ index e533607..9bd6b53 100644
  	RET(id);
  }
  static void h_net_close(Cpu *c) {
-@@ -477,6 +489,7 @@ static int stage_take(uint32_t listener, struct sockaddr_in *sa, uint16_t *vport
+@@ -477,6 +498,7 @@ static int stage_take(uint32_t listener, struct sockaddr_in *sa, uint16_t *vport
  }
  static void h_net_bind(Cpu *c) {
  	int fd = sock_fd(A0); if (fd < 0 || !A1) { RET(fail(9)); return; }
@@ -3789,7 +3845,7 @@ index e533607..9bd6b53 100644
  	if (socks[A0].type == 3) { RET(0); return; }
  	struct sockaddr_in sa; to_host_addr(A1, &sa); char s[48];
 diff --git a/runtime/net/np.c b/runtime/net/np.c
-index 9bcffb4..c4f7f4f 100644
+index 9bcffb4..31a59a6 100644
 --- a/runtime/net/np.c
 +++ b/runtime/net/np.c
 @@ -46,9 +46,21 @@
@@ -3815,7 +3871,33 @@ index 9bcffb4..c4f7f4f 100644
  
  /* ---- the account */
  uint64_t np_account_id(void);
-@@ -114,7 +126,9 @@ static void h_np_term(Cpu *c) { RET(0); }
+@@ -58,8 +70,11 @@ void np_online_id(char out[17]) {
+ 	const char *p = b;   /* (a name given with the tag, or the tags before it, nativ_ and Project Ativ's ativ_: once is enough) */
+ 	static const char *const tags[] = {"ntv_", "nativ_", "ativ_"};
+ 	for (size_t t = 0; t < sizeof tags / sizeof *tags; t++) if (!strncasecmp(p, tags[t], strlen(tags[t]))) { p += strlen(tags[t]); break; }
+-	char name[11] = {0}; int n = 0;
+-	for (; *p && n < 10; p++) if (isalnum((unsigned char)*p) || *p == '-' || *p == '_') name[n++] = *p;
++	/* settings "online_tag" 0: the name alone, no "ntv_" (up to 14 then, PSN's 16 less the suffix's two) -- asked for by the
++	 * first PC tester ("is ntv_ required?", 2026-12-17); others still tell the name apart by the suffix */
++	const int tag = e ? 1 : settings_int("online_tag", 1), most = tag ? 10 : 14;
++	char name[15] = {0}; int n = 0;
++	for (; *p && n < most; p++) if (isalnum((unsigned char)*p) || *p == '-' || *p == '_') name[n++] = *p;
+ 	if (!n) {   /* none chosen: six letters and digits of this install's account ID (no 0/O, 1/I lookalikes) */
+ 		static const char al[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+ 		uint64_t v = np_account_id();
+@@ -68,8 +83,9 @@ void np_online_id(char out[17]) {
+ 	/* a name clash's two digits, this game's own (discovery.c: another player in it had the name first); not with a name
+ 	 * given by RECOMP_ONLINE_ID (a test's, exactly as it says) */
+ 	char sfx[8] = ""; if (!e) settings_str("online_suffix", "", sfx, sizeof sfx);
+-	if (strlen(sfx) == 2 && isdigit((unsigned char)sfx[0]) && isdigit((unsigned char)sfx[1])) snprintf(out, 17, "ntv_%s%s", name, sfx);
+-	else snprintf(out, 17, "ntv_%s", name);
++	const char *t = tag ? "ntv_" : "";
++	if (strlen(sfx) == 2 && isdigit((unsigned char)sfx[0]) && isdigit((unsigned char)sfx[1])) snprintf(out, 17, "%s%s%s", t, name, sfx);
++	else snprintf(out, 17, "%s%s", t, name);
+ }
+ uint64_t np_account_id(void) {
+ 	const char *e = getenv("RECOMP_NP_ACCOUNT_ID"); if (e && strtoull(e, 0, 16)) return strtoull(e, 0, 16);
+@@ -114,7 +130,9 @@ static void h_np_term(Cpu *c) { RET(0); }
  static void h_np_state(Cpu *c) { if (A0) WR32(A0, 3); RET(0); }   /* SCE_NP_SERVICE_STATE_ONLINE */
  static void h_np_register_state(Cpu *c) { pthread_mutex_lock(&np_lock); state_cb = A0; state_arg = A1; state_pending = A0 != 0; pthread_mutex_unlock(&np_lock); RET(0); }
  static void h_np_unregister_state(Cpu *c) { pthread_mutex_lock(&np_lock); state_cb = 0; state_pending = 0; pthread_mutex_unlock(&np_lock); RET(0); }
@@ -3825,7 +3907,7 @@ index 9bcffb4..c4f7f4f 100644
  	pthread_mutex_lock(&np_lock);
  	uint32_t cb = state_pending ? state_cb : 0, arg = state_arg; state_pending = 0;
  	pthread_mutex_unlock(&np_lock);
-@@ -185,6 +199,32 @@ static uint32_t make_ticket(uint8_t *t, const char *service_id, int major) {
+@@ -185,6 +203,32 @@ static uint32_t make_ticket(uint8_t *t, const char *service_id, int major) {
  	uint32_t rest = at - 8; t[4] = (uint8_t)(rest >> 24); t[5] = (uint8_t)(rest >> 16); t[6] = (uint8_t)(rest >> 8); t[7] = (uint8_t)rest;
  	return at;
  }
@@ -3858,7 +3940,7 @@ index 9bcffb4..c4f7f4f 100644
  static void h_np_auth_init(Cpu *c) { RET(0); }
  /* (const SceNpAuthRequestParameter *): { size, version, serviceId, cookie, cookieSize, entitlementId, consumedCount, ticketCb, cbArg } */
  static void h_np_auth_start(Cpu *c) {
-@@ -209,7 +249,18 @@ static void h_np_auth_get_ticket(Cpu *c) {   /* (id, buf, len) */
+@@ -209,7 +253,18 @@ static void h_np_auth_get_ticket(Cpu *c) {   /* (id, buf, len) */
  	RET(0);
  }
  static void h_np_auth_destroy(Cpu *c) { uint32_t i = A0 - 1; if (i < MAXAUTH) { pthread_mutex_lock(&np_lock); auths[i].used = 0; pthread_mutex_unlock(&np_lock); } RET(0); }
@@ -3878,7 +3960,7 @@ index 9bcffb4..c4f7f4f 100644
  /* NpManager's ticket requests (np_matching2's login: the ticket goes to the matching server in tag 0x11; no service id is
   * passed, the shell picks the ticket): create() -> an id, get(id, buf, u32 *size) -> the ticket (buf NULL: its size
   * only), delete(id), abort(id). The same unsigned 3.0 ticket as the auth requests; a community server reads its NP id. */
-@@ -222,14 +273,41 @@ static void h_np_ticket_get(Cpu *c) {
+@@ -222,14 +277,41 @@ static void h_np_ticket_get(Cpu *c) {
  	RET(0);
  }
  
@@ -3922,7 +4004,7 @@ index 9bcffb4..c4f7f4f 100644
  	RET(0);
  }
  static void h_np_lookup_poll(Cpu *c) { if (A1) WR32(A1, 0); RET(0); }   /* finished, result 0 */
-@@ -282,6 +360,7 @@ static void h_np_basic_send(Cpu *c) {   /* (const SceNpId *to, const SceNpBasicI
+@@ -282,6 +364,7 @@ static void h_np_basic_send(Cpu *c) {   /* (const SceNpId *to, const SceNpBasicI
  	RET(0);
  }
  static void h_np_basic_check_callback(Cpu *c) {
@@ -3930,7 +4012,7 @@ index 9bcffb4..c4f7f4f 100644
  	uint8_t from[0x24], data[0x200]; int n;
  	while ((n = bmsg_poll(from, data, sizeof data)) >= 0) {
  		pthread_mutex_lock(&np_lock); const uint32_t h = basic_handler, arg = basic_arg; pthread_mutex_unlock(&np_lock);
-@@ -347,6 +426,199 @@ static void h_np_offline_check_callback(Cpu *c) {
+@@ -347,6 +430,199 @@ static void h_np_offline_check_callback(Cpu *c) {
  	if (cb) { if (np_log()) fprintf(stderr, "    np: service state SIGNED_OUT -> callback %#x\n", cb); guest_call4(c, cb, 1, arg, 0, 0); }
  	RET(0);
  }
@@ -4130,7 +4212,7 @@ index 9bcffb4..c4f7f4f 100644
  const HleEntry hle_np_offline[] = {
  	{"sceNpInit", h_np_offline_init}, {"sceNpTerm", h_np_offline_init}, {"sceNpGetServiceState", h_np_offline_state},
  	{"sceNpRegisterServiceStateCallback", h_np_register_state}, {"sceNpUnregisterServiceStateCallback", h_np_unregister_state},
-@@ -366,15 +638,19 @@ const HleEntry hle_np[] = {
+@@ -366,15 +642,19 @@ const HleEntry hle_np[] = {
  	{"sceNpManagerGetContentRatingFlag", h_np_rating}, {"sceNpManagerGetChatRestrictionFlag", h_np_chat_restriction},
  	{"sceNpAuthInit", h_np_auth_init}, {"sceNpAuthTerm", h_np_zero}, {"sceNpAuthCreateStartRequest", h_np_auth_start},
  	{"sceNpAuthGetTicket", h_np_auth_get_ticket}, {"sceNpAuthDestroyRequest", h_np_auth_destroy}, {"sceNpAuthAbortRequest", h_np_zero},
@@ -4153,24 +4235,187 @@ index 9bcffb4..c4f7f4f 100644
  	{0, 0},
  };
 diff --git a/runtime/net/online/dht.c b/runtime/net/online/dht.c
-index 8085beb..eb918f8 100644
+index 8085beb..3f85020 100644
 --- a/runtime/net/online/dht.c
 +++ b/runtime/net/online/dht.c
-@@ -187,7 +187,8 @@ int dht_counts(char where[32]) {   /* (status.c: never waits -- a busy lock give
+@@ -144,6 +144,31 @@ static void lookup_step(void) {   /* (lock held) more queries, or the end: the a
+ 	}
  }
- void dht_set_port(uint16_t port) { pthread_mutex_lock(&lock); ov_port_n = htons(port); explicit_port = 1; pthread_mutex_unlock(&lock); }   /* (upnp.c) */
+ 
++/* the other copies the DHT named (this one's own address left out): each said once in the log, and counted for the menu --
++ * the first PC tester's "online didn't work" log had no word of whether any copy was ever found (2026-12-17) */
++static struct { uint32_t ip; uint16_t p; } seen[32]; static int nseen;
++/* A peer on this copy's own outside port, when the router gave that port at random (not the overlay's own): made up. Some
++ * DHT nodes answer get_peers with strangers' addresses on the asker's port -- a Mac and a PC copy side by side were handed
++ * six (Bulgaria, Canada, UK, Norway, Russia, Korea, all on :17654, the Mac's router's port), none ever answered, and
++ * the menu counted them as players found (2026-12-17). With the port kept (36581 outside too) they can't be told apart:
++ * kept, and the menu says "found" only of copies that answered. (lock not held) */
++static int echo_port(uint16_t p) {
++	char me[32]; pthread_mutex_lock(&lock); snprintf(me, sizeof me, "%s", pub); const uint16_t mine = ov_port_n; pthread_mutex_unlock(&lock);
++	const char *c = strrchr(me, ':'); if (!c) return 0;
++	const uint16_t outside = htons((uint16_t)atoi(c + 1));
++	if (outside == mine || p != outside) return 0;
++	static int said; if (!said++) fprintf(stderr, "    m2: dht: addresses on this copy's own outside port (%u) dropped: made up by some DHT nodes\n", ntohs(outside));
++	return 1;
++}
++static void copy_seen(uint32_t ip, uint16_t p) {
++	char t[32], me[32]; inet_ntop(AF_INET, &ip, t, sizeof t); snprintf(t + strlen(t), sizeof t - strlen(t), ":%u", ntohs(p));
++	pthread_mutex_lock(&lock); snprintf(me, sizeof me, "%s", pub); pthread_mutex_unlock(&lock);
++	if (!strcmp(t, me)) return;
++	for (int i = 0; i < nseen; i++) if (seen[i].ip == ip && seen[i].p == p) { if (m2_log()) fprintf(stderr, "    m2: dht: a copy at %s\n", t); return; }
++	if (nseen < 32) { seen[nseen].ip = ip; seen[nseen].p = p; __atomic_store_n(&nseen, nseen + 1, __ATOMIC_RELEASE); }
++	fprintf(stderr, "    m2: dht: found a copy at %s: linking to it\n", t);
++}
++int dht_copies_found(void) { return __atomic_load_n(&nseen, __ATOMIC_ACQUIRE); }
+ void dht_input(const uint8_t *b, size_t n, const struct sockaddr_in *from) {
+ 	const uint8_t *s; size_t sn;
+ 	if (bgetstr(b, n, bget(b, n, 0, "y"), &s, &sn) || sn != 1 || s[0] != 'r') return;   /* (answers only: read-only) */
+@@ -172,7 +197,7 @@ void dht_input(const uint8_t *b, size_t n, const struct sockaddr_in *from) {
+ 	if (v && b[v] == 'l')   /* the copies there: compact peers (u32 address, u16 port) */
+ 		for (v++; v < n && b[v] != 'e'; ) {
+ 			if (bskip(b, n, &v, &s, &sn)) break;
+-			if (sn == 6) { uint32_t ip; uint16_t p; memcpy(&ip, s, 4); memcpy(&p, s + 4, 2); if (m2_log()) { char t[32]; inet_ntop(AF_INET, &ip, t, sizeof t); fprintf(stderr, "    m2: dht: a copy at %s:%u\n", t, ntohs(p)); } ov_probe_addr(ip, p); }
++			if (sn == 6) { uint32_t ip; uint16_t p; memcpy(&ip, s, 4); memcpy(&p, s + 4, 2); if (echo_port(p)) continue; copy_seen(ip, p); ov_probe_addr(ip, p); }
+ 		}
+ }
+ void dht_tick(void) {
+@@ -185,12 +210,22 @@ int dht_counts(char where[32]) {   /* (status.c: never waits -- a busy lock give
+ 	if (!pthread_mutex_trylock(&lock)) { n_was = nnodes; snprintf(pub_was, sizeof pub_was, "%s", pub); pthread_mutex_unlock(&lock); }
+ 	snprintf(where, 32, "%s", pub_was); return n_was;
+ }
+-void dht_set_port(uint16_t port) { pthread_mutex_lock(&lock); ov_port_n = htons(port); explicit_port = 1; pthread_mutex_unlock(&lock); }   /* (upnp.c) */
++static uint16_t base_port_n;   /* (network order) the overlay's own port, announced when UPnP maps none */
++void dht_set_port(uint16_t port) {   /* (upnp.c; 0: the mapping went, back to the implied port) */
++	pthread_mutex_lock(&lock); if (port) { ov_port_n = htons(port); explicit_port = 1; } else { ov_port_n = base_port_n; explicit_port = 0; } pthread_mutex_unlock(&lock);
++}
++int dht_wanted(void) {   /* settings online_dht (the port's default: RECOMP_ONLINE_DHT_DEFAULT) */
++	const char *dd = getenv("RECOMP_ONLINE_DHT_DEFAULT");
++	return settings_int("online_dht", dd ? atoi(dd) : 1) > 0 && !getenv("RECOMP_ONLINE_NO_DHT");
++}
++int dht_running(void) { return running; }
++void dht_stop(void) {   /* (live: internet play turned off) no more lookups or announces; what the nodes keep of us expires by itself */
++	pthread_mutex_lock(&lock); if (running) { running = 0; lookup_on = 0; fprintf(stderr, "    m2: dht: stopped (internet play off)\n"); } pthread_mutex_unlock(&lock);
++}
  void dht_start(const char comm[12], uint16_t port) {
 -	if (running || settings_int("online_dht", 1) <= 0 || getenv("RECOMP_ONLINE_NO_DHT")) return;
-+	const char *dd = getenv("RECOMP_ONLINE_DHT_DEFAULT");   /* (a port whose players turn internet play on themselves: 0) */
-+	if (running || settings_int("online_dht", dd ? atoi(dd) : 1) <= 0 || getenv("RECOMP_ONLINE_NO_DHT")) return;
- 	char k[64]; const int kn = snprintf(k, sizeof k, "Project Nativ online 1:%.12s", comm); sha1(k, (size_t)kn, key);
- 	plat_random(self_id, 20); ov_port_n = htons(port);
- 	pthread_mutex_lock(&lock); running = 1; next_lookup = 0; pthread_mutex_unlock(&lock);
+-	char k[64]; const int kn = snprintf(k, sizeof k, "Project Nativ online 1:%.12s", comm); sha1(k, (size_t)kn, key);
+-	plat_random(self_id, 20); ov_port_n = htons(port);
+-	pthread_mutex_lock(&lock); running = 1; next_lookup = 0; pthread_mutex_unlock(&lock);
++	if (running || !dht_wanted()) return;   /* (RECOMP_ONLINE_DHT_DEFAULT: a port whose players turn internet play on themselves: 0) */
++	static int keyed; if (!keyed) { keyed = 1; char k[64]; const int kn = snprintf(k, sizeof k, "Project Nativ online 1:%.12s", comm); sha1(k, (size_t)kn, key); plat_random(self_id, 20); }
++	pthread_mutex_lock(&lock); base_port_n = htons(port); if (!explicit_port) ov_port_n = base_port_n; running = 1; lookup_on = 0; next_lookup = 0; pthread_mutex_unlock(&lock);
+ 	char hex[41]; for (int i = 0; i < 20; i++) sprintf(hex + 2 * i, "%02x", key[i]);
+ 	fprintf(stderr, "    m2: dht: meeting other copies under %s\n", hex);
+ }
+diff --git a/runtime/net/online/discovery.c b/runtime/net/online/discovery.c
+index e3d3b12..9b0358a 100644
+--- a/runtime/net/online/discovery.c
++++ b/runtime/net/online/discovery.c
+@@ -202,6 +202,52 @@ int disc_room_server(const char online_id[16], char host[64], uint16_t *port) {
+ }
+ void disc_poke(void) { pthread_mutex_lock(&lock); poked = 1; pthread_cond_signal(&poke_cv); pthread_mutex_unlock(&lock); }
+ 
++/* ---- known peers (a friend's address) and what the menus switch while the game plays (2026-12-17: these took a
++ * restart before; a player who turned internet play on and didn't restart waited for nobody) */
++static char peers_added[512];   /* (what add_peers was given last: a host already there isn't added twice) */
++static void peers_now(char out[512]) {
++	const char *e = getenv("RECOMP_ONLINE_PEERS");
++	if (e) snprintf(out, 512, "%s", e); else settings_str("online_peers", "", out, 512);
++}
++static void add_peers(const char *list) {   /* host[:overlay port][,...]: probed on the overlay, and sent discovery's packets */
++	char peers[512]; snprintf(peers, sizeof peers, "%s", list); snprintf(peers_added, sizeof peers_added, "%s", list);
++	for (char *q = strtok(peers, ", "); q; q = strtok(0, ", ")) {
++		char *colon = strchr(q, ':'); const int qp = colon ? atoi(colon + 1) : 0; if (colon) *colon = 0;
++		if (ov_port) ov_probe(q, (uint16_t)(qp ? qp : 36581));
++		struct addrinfo hints, *res = 0; memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
++		if (getaddrinfo(q, 0, &hints, &res) || !res) { fprintf(stderr, "    m2: discovery: peer %s: no such host\n", q); continue; }
++		struct sockaddr_in a = *(struct sockaddr_in *)res->ai_addr; a.sin_port = htons(PORT); freeaddrinfo(res);
++		pthread_mutex_lock(&lock);
++		int i; for (i = 0; i < nknown && known[i].sin_addr.s_addr != a.sin_addr.s_addr; i++) {}
++		if (i == nknown && nknown < MAXPEERS) known[nknown++] = a;
++		pthread_mutex_unlock(&lock);
++	}
++}
++int dht_wanted(void); int dht_running(void); void dht_start(const char comm[12], uint16_t port); void dht_stop(void);
++int upnp_wanted(void); void upnp_set(int on, uint16_t port);
++static void live_tick(void) {   /* (discovery's thread, once a second) internet play, the router's port, a friend's address */
++	if (!ov_port) return;
++	const int net = dht_wanted();
++	if (net && !dht_running()) dht_start(comm, ov_port); else if (!net && dht_running()) dht_stop();
++	upnp_set(net && upnp_wanted(), ov_port);
++	char p[512]; peers_now(p);
++	if (strcmp(p, peers_added)) { fprintf(stderr, "    m2: discovery: a friend's address now: %s\n", p[0] ? p : "(none)"); add_peers(p); }
++}
++int disc_names(char *out, int n) {   /* (status.c) the players heard from lately, "a, b": over the overlay, those linked */
++	const uint64_t now = now_ms(); int k = 0, used = 0; out[0] = 0;
++	pthread_mutex_lock(&lock);
++	for (int i = 0; i < MAXREMOTE; i++) {
++		if (!peers[i].from || peers[i].from == self || now - peers[i].seen > TTL_MS || !peers[i].player[0]) continue;
++		char nm[17]; snprintf(nm, sizeof nm, "%.16s", peers[i].player);
++		if (strstr(out, nm)) continue;
++		const int w = snprintf(out + used, (size_t)(n - used), "%s%s", k ? ", " : "", nm); if (w < 0 || used + w >= n) break;
++		used += w; k++;
++	}
++	pthread_mutex_unlock(&lock);
++	return k;
++}
++uint64_t disc_started_ms(void) { return started_ms; }
++uint64_t disc_now_ms(void) { return now_ms(); }
+ static void *rx_main(void *arg) {
+ 	(void)arg; uint8_t b[2048];
+ 	for (;;) { struct sockaddr_in from; socklen_t l = sizeof from; const int n = (int)recvfrom(rx, (char *)b, sizeof b, 0, (struct sockaddr *)&from, &l); if (n > 0 && !no_lan) heard(b, (size_t)n, &from, 0); }
+@@ -211,7 +257,7 @@ static void *tx_main(void *arg) {
+ 	(void)arg;
+ 	for (;;) {
+ 		advertise(); query(0);   /* (the known peers: their adverts come back as replies) */
+-		online_status_tick();
++		live_tick(); online_status_tick();
+ 		pthread_mutex_lock(&lock);
+ 		struct timespec until; clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 1;
+ 		while (!poked && pthread_cond_timedwait(&poke_cv, &lock, &until) == 0) {}
+@@ -239,15 +285,7 @@ void disc_start(const char *comm_id) {
+ 	unsigned char ttl = 1, loop = 1;   /* the local network only; this machine's other copies hear it too */
+ 	setsockopt(tx, IPPROTO_IP, IP_MULTICAST_TTL, (const char *)&ttl, sizeof ttl); setsockopt(tx, IPPROTO_IP, IP_MULTICAST_LOOP, (const char *)&loop, sizeof loop);
+ 	pthread_t t; pthread_create(&t, 0, rx_main, 0); pthread_detach(t); pthread_create(&t, 0, tx_main, 0); pthread_detach(t);
+-	char peers[512]; const char *e = getenv("RECOMP_ONLINE_PEERS");
+-	if (e) snprintf(peers, sizeof peers, "%s", e); else settings_str("online_peers", "", peers, sizeof peers);
+-	for (char *q = strtok(peers, ", "); q && nknown < MAXPEERS; q = strtok(0, ", ")) {
+-		char *colon = strchr(q, ':'); const int qp = colon ? atoi(colon + 1) : 0; if (colon) *colon = 0;   /* (host[:overlay port]) */
+-		if (ov_port) ov_probe(q, (uint16_t)(qp ? qp : 36581));
+-		struct addrinfo hints, *res = 0; memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
+-		if (getaddrinfo(q, 0, &hints, &res) || !res) { fprintf(stderr, "    m2: discovery: peer %s: no such host\n", q); continue; }
+-		known[nknown] = *(struct sockaddr_in *)res->ai_addr; known[nknown].sin_port = htons(PORT); nknown++; freeaddrinfo(res);
+-	}
++	const char *e = getenv("RECOMP_ONLINE_PEERS"); char peers[512]; peers_now(peers); add_peers(peers);
+ 	started_ms = now_ms(); query(1);
+ 	fprintf(stderr, "    m2: discovery for %.12s on %s:%d%s%s\n", comm, GROUP, PORT, nknown ? ", and peers " : "", nknown ? (e ? e : "(settings)") : "");
+ }
+diff --git a/runtime/net/online/m2.h b/runtime/net/online/m2.h
+index 5a42eab..a8d9a70 100644
+--- a/runtime/net/online/m2.h
++++ b/runtime/net/online/m2.h
+@@ -14,7 +14,7 @@ int m2_log(void);   /* RECOMP_M2_LOG=1: every message in and out, decoded (2: wh
+ void m2_online_start(const char *comm_id);   /* the service, discovery, the overlay and the DHT now (np.c, at sceNpInit) */
+ /* the online service at a glance (status.c): the F10 menu's Online rows; while a game plays online the same goes beside
+  * the shared settings every 5 s (online_status.txt, the launcher's) */
+-typedef struct { int started, port, linked, known, dht_nodes, rooms_heard, rooms_mine, clash; char name[17], pub[32]; } OnlineStatus;
++typedef struct { int started, port, linked, known, dht_nodes, rooms_heard, rooms_mine, clash, found, up, dht_on, upnp, nwho; char name[17], pub[32], who[96]; } OnlineStatus;   /* up: s since online started; upnp: upnp_state(); who: the players heard from, "a, b" */
+ void online_status(OnlineStatus *s);
+ void online_status_tick(void);   /* (discovery's once-a-second loop) */
+ 
 diff --git a/runtime/net/online/overlay.c b/runtime/net/online/overlay.c
-index ca3b327..b87c53a 100644
+index ca3b327..70b91c3 100644
 --- a/runtime/net/online/overlay.c
 +++ b/runtime/net/online/overlay.c
-@@ -75,6 +75,7 @@ static uint64_t relayed;   /* (a node: the bytes it passed on) */
+@@ -59,7 +59,6 @@ void plat_random(void *buf, size_t n);
+ void dht_start(const char comm[12], uint16_t port);   /* (dht.c) */
+ void dht_input(const uint8_t *b, size_t n, const struct sockaddr_in *from);
+ void dht_tick(void);
+-void upnp_start(uint16_t port);   /* (upnp.c) */
+ 
+ enum { T_HELLO = 1, T_HELLO_ACK, T_KEEP, T_DGRAM, T_DISC, T_BASIC, T_SYN, T_SYNACK, T_DATA, T_ACK, T_RST, T_RELAY, T_RELAYED, T_PEERS };
+ enum { HDR = 4 + 1 + 1 + 8 + 8, SEAL = 8 + 16, MAXPKT = 1500, MAXPEER = 64, MAXPROBE = 32, MAXCAND = 4, MSS = 1024, WIN = 32, MAXSTREAM = 32,
+@@ -75,6 +74,7 @@ static uint64_t relayed;   /* (a node: the bytes it passed on) */
  uint64_t ov_relayed(void) { return __atomic_load_n(&relayed, __ATOMIC_RELAXED); }
  static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
  static OvDgramSink dgram_sink;
@@ -4178,7 +4423,7 @@ index ca3b327..b87c53a 100644
  static uint16_t allowed[8]; static int nallowed;
  
  typedef struct { int on; uint8_t tx[32], rx[32]; uint64_t tx_ctr, rx_top, rx_bits; } Link;   /* rx_top/rx_bits: the replay window */
-@@ -449,7 +450,9 @@ static void input_at(const uint8_t *b, size_t n, const struct sockaddr_in *from,
+@@ -449,7 +449,9 @@ static void input_at(const uint8_t *b, size_t n, const struct sockaddr_in *from,
  			if (!q->up) { struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; memcpy(&a.sin_addr, d + k + 8, 4); memcpy(&a.sin_port, d + k + 12, 2); if (a.sin_port) cand_add(q, &a); }
  		}
  		break;
@@ -4189,7 +4434,28 @@ index ca3b327..b87c53a 100644
  	case T_DISC: pthread_mutex_unlock(&lock); disc_input(d, dn, pvip); return;
  	case T_BASIC: pthread_mutex_unlock(&lock); bmsg_input(d, dn); return;
  	case T_SYN: case T_SYNACK: case T_DATA: case T_ACK: case T_RST: on_stream(p, type, d, dn); break;
-@@ -543,6 +546,17 @@ int ov_start(const char comm_id[12]) {
+@@ -503,7 +505,14 @@ static void *timer_main(void *arg) {   /* hellos to copies not linked, keepalive
+ 		}
+ 		for (int i = 0; i < MAXPROBE; i++) {
+ 			if (!probes[i].used) continue;
+-			if (!probes[i].keep && now - probes[i].added > 120000) { probes[i].used = 0; continue; }
++			if (!probes[i].keep && now - probes[i].added > 120000) {
++				static int said; char e[48];
++				if (said++ < 8) fprintf(stderr, "    m2: overlay: the copy at %s never answered in 2 minutes (no copy there -- some DHT nodes hand out made-up addresses -- or a firewall or a router between: one of the two needs its port %d open)\n", ep(&probes[i].a, e, sizeof e), port);
++				probes[i].used = 0; continue;
++			}
++			if (probes[i].keep && probes[i].added && now - probes[i].added > 30000) {   /* (a named one, a friend's address: said once) */
++				char e[48]; fprintf(stderr, "    m2: overlay: %s hasn't answered for 30 s (still trying)\n", ep(&probes[i].a, e, sizeof e)); probes[i].added = 0;
++			}
+ 			if (now - probes[i].last >= 2000) { hello(&probes[i].a, 0); probes[i].last = now; }
+ 		}
+ 		pthread_mutex_unlock(&lock);
+@@ -539,10 +548,21 @@ int ov_start(const char comm_id[12]) {
+ 			probe_add(&a, 1);
+ 		}
+ 	}
+-	upnp_start((uint16_t)port); dht_start(comm, (uint16_t)port);
++	/* (the DHT and UPnP: started by discovery's live_tick, a second later, and stopped by it, as the settings say) */
  	return port;
  }
  void ov_set_dgram_sink(OvDgramSink sink) { dgram_sink = sink; }
@@ -4222,6 +4488,126 @@ index dcd526c..e655470 100644
  
  /* a TCP connection to another copy's port, carried as a reliable stream: the host socket the caller uses as that
   * connection (one end of a loopback pair), or -1. A copy accepts streams only to ports it allows (its room server). */
+diff --git a/runtime/net/online/status.c b/runtime/net/online/status.c
+index 61ab926..444a0ce 100644
+--- a/runtime/net/online/status.c
++++ b/runtime/net/online/status.c
+@@ -23,10 +23,13 @@ static void gather(OnlineStatus *s) {   /* (discovery's thread: the network's lo
+ 	memset(s, 0, sizeof *s);
+ 	s->started = disc_status(&s->rooms_heard);
+ 	s->port = ov_on() ? ov_counts(&s->linked, &s->known) : 0;
+-	s->dht_nodes = dht_counts(s->pub);
++	s->dht_nodes = dht_counts(s->pub); { extern int dht_copies_found(void); s->found = dht_copies_found(); }
+ 	RoomAd ads[8]; s->rooms_mine = s->started ? m2_rooms_snapshot(ads, 8) : 0;
+ 	s->clash = disc_name_clash();
+ 	np_online_id(s->name);
++	{ extern int disc_names(char *out, int n); extern uint64_t disc_started_ms(void); extern uint64_t disc_now_ms(void); extern int dht_running(void); extern int upnp_state(void);
++	  s->nwho = disc_names(s->who, sizeof s->who); const uint64_t t0 = disc_started_ms(); s->up = t0 ? (int)((disc_now_ms() - t0) / 1000) : 0;
++	  s->dht_on = dht_running(); s->upnp = upnp_state(); }
+ }
+ void online_status(OnlineStatus *s) {   /* (any thread, the menu's: never waits on the network) */
+ 	pthread_mutex_lock(&kept_m); *s = kept; pthread_mutex_unlock(&kept_m);
+@@ -35,13 +38,13 @@ void online_status_tick(void) {
+ 	OnlineStatus s; gather(&s);
+ 	pthread_mutex_lock(&kept_m); kept = s; pthread_mutex_unlock(&kept_m);
+ 	static time_t last; const time_t now = time(0);
+-	if (now - last < 5) return;
++	if (now - last < 2) return;   /* (every 2 s: the Thor's Online tab reads it) */
+ 	last = now;
+ 	char dir[512], path[600], tmp[640]; if (!settings_shared_dir(dir, sizeof dir)) return;
+ 	snprintf(path, sizeof path, "%sonline_status.txt", dir); snprintf(tmp, sizeof tmp, "%s.tmp", path);
+ 	FILE *f = fopen(tmp, "w"); if (!f) return;
+ 	const char *game = getenv("RECOMP_GAME_NAME");
+-	fprintf(f, "time=%lld\ngame=%s\nname=%s\nlinked=%d\nknown=%d\ndht_nodes=%d\npublic=%s\nrooms_heard=%d\nrooms_mine=%d\nclash=%d\n",
+-	        (long long)now, game ? game : "", s.name, s.linked, s.known, s.dht_nodes, s.pub, s.rooms_heard, s.rooms_mine, s.clash);
++	fprintf(f, "time=%lld\ngame=%s\nname=%s\nlinked=%d\nknown=%d\ndht_nodes=%d\npublic=%s\nrooms_heard=%d\nrooms_mine=%d\nclash=%d\nwho=%s\nup=%d\ndht_on=%d\nupnp=%d\n",
++	        (long long)now, game ? game : "", s.name, s.linked, s.known, s.dht_nodes, s.pub, s.rooms_heard, s.rooms_mine, s.clash, s.who, s.up, s.dht_on, s.upnp);
+ 	if (fclose(f) || rename(tmp, path)) remove(tmp);
+ }
+diff --git a/runtime/net/online/upnp.c b/runtime/net/online/upnp.c
+index 866a66d..d61298e 100644
+--- a/runtime/net/online/upnp.c
++++ b/runtime/net/online/upnp.c
+@@ -3,8 +3,9 @@
+  * a mapping). The router is found by SSDP (M-SEARCH for an InternetGatewayDevice), its description read for the
+  * WANIPConnection (or WANPPPConnection) control URL, and AddPortMapping asked for: the same external port when free,
+  * else the next ones; a lease of an hour, renewed every 30 minutes, removed when the game exits (a crash leaves at most
+- * the hour). Its own little HTTP client (no libcurl: Windows has none). Opt-in (settings online_upnp=1): a mapping opens
+- * the player's machine to the internet on that port, the player's call to make. */
++ * the hour). Its own little HTTP client (no libcurl: Windows has none). On while internet play is on (settings online_upnp,
++ * default 1, a switch in both menus since 2.1: a mapping opens the player's machine to the internet on that one port,
++ * which the overlay only answers with sealed packets, so the player may turn it off). */
+ #include <pthread.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -137,29 +138,47 @@ static void unmap(void) {
+ 	char args[256], out[2048]; snprintf(args, sizeof args, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort><NewProtocol>UDP</NewProtocol>", external_port);
+ 	soap("DeletePortMapping", args, out, sizeof out); mapped = 0;
+ }
++/* Live (2026-12-17): the menus turn it on and off while the game plays (discovery.c live_tick -> upnp_set). One thread,
++ * started the first time it is wanted, maps while wanted and unmaps when not; state for the menus: upnp_state(). */
++static volatile int want, state;   /* state: 0 off, 1 asking the router, 2 mapped, 3 no router or refused */
+ static void *upnp_main(void *arg) {
+-	(void)arg;
+-	if (find_gateway()) { fprintf(stderr, "    m2: upnp: no router answered (the overlay punches through instead)\n"); return 0; }
+-	int lease = 3600;
+-	for (uint16_t e = internal_port; e < internal_port + 8 && !mapped; e++) {
+-		int st = add_mapping(e, lease);
+-		if (st == 500 && lease) st = add_mapping(e, lease = 0);   /* (a router that only takes permanent leases) */
+-		if (st == 200) { mapped = 1; external_port = e; }
+-	}
+-	if (!mapped) { fprintf(stderr, "    m2: upnp: the router at %s:%d refused a mapping\n", ctl_host, ctl_port); return 0; }
+-	char out[4096], ext_ip[64] = "?"; if (soap("GetExternalIPAddress", "", out, sizeof out) == 200) tag(out, "NewExternalIPAddress", ext_ip, sizeof ext_ip);
+-	fprintf(stderr, "    m2: upnp: the router forwards UDP %s:%u to this copy (%s:%u)\n", ext_ip, external_port, lan_ip, internal_port);
+-	dht_set_port(external_port);
+-	atexit(unmap);
+-	for (;;) {   /* (renewed before the lease ends) */
+-		struct timespec t = { 1800, 0 }; nanosleep(&t, 0);
+-		if (lease) add_mapping(external_port, lease);
++	(void)arg; int lease = 3600, found = 0; time_t renewed = 0;
++	for (;;) {
++		if (want && !mapped) {
++			state = 1;
++			if (!found) found = !find_gateway();
++			if (!found) { state = 3; fprintf(stderr, "    m2: upnp: no router answered (the overlay punches through instead)\n"); }
++			else {
++				for (uint16_t e = internal_port; e < internal_port + 8 && !mapped; e++) {
++					int st = add_mapping(e, lease);
++					if (st == 500 && lease) st = add_mapping(e, lease = 0);   /* (a router that only takes permanent leases) */
++					if (st == 200) { mapped = 1; external_port = e; }
++				}
++				if (!mapped) { state = 3; fprintf(stderr, "    m2: upnp: the router at %s:%d refused a mapping\n", ctl_host, ctl_port); }
++				else {
++					char out[4096], ext_ip[64] = "?"; if (soap("GetExternalIPAddress", "", out, sizeof out) == 200) tag(out, "NewExternalIPAddress", ext_ip, sizeof ext_ip);
++					fprintf(stderr, "    m2: upnp: the router forwards UDP %s:%u to this copy (%s:%u)\n", ext_ip, external_port, lan_ip, internal_port);
++					dht_set_port(external_port); state = 2; renewed = time(0);
++				}
++			}
++			while (want && state == 3) { struct timespec t = { 1, 0 }; nanosleep(&t, 0); }   /* (tried: again only when turned off and on) */
++		} else if (!want && mapped) { unmap(); dht_set_port(0); state = 0; fprintf(stderr, "    m2: upnp: mapping removed\n"); }
++		else if (!want) state = 0;
++		if (mapped && lease && time(0) - renewed > 1800) { add_mapping(external_port, lease); renewed = time(0); }   /* (renewed before the lease ends) */
++		struct timespec t = { 1, 0 }; nanosleep(&t, 0);
+ 	}
+ 	return 0;
+ }
+-void upnp_start(uint16_t port) {
+-	const char *e = getenv("RECOMP_ONLINE_UPNP");
+-	if (e ? atoi(e) <= 0 : settings_int("online_upnp", 0) <= 0) return;
+-	internal_port = port;
++static void unmap_at_exit(void) { unmap(); }
++void upnp_set(int on, uint16_t port) {
++	static int thread;
++	want = on;
++	if (!on || thread) return;
++	thread = 1; internal_port = port; atexit(unmap_at_exit);
+ 	pthread_t t; pthread_create(&t, 0, upnp_main, 0); pthread_detach(t);
+ }
++int upnp_state(void) { return state; }
++int upnp_wanted(void) {   /* settings online_upnp (default on; RECOMP_ONLINE_UPNP wins): used only while internet play is on */
++	const char *e = getenv("RECOMP_ONLINE_UPNP");
++	return e ? atoi(e) > 0 : settings_int("online_upnp", 1) > 0;
++}
 diff --git a/runtime/platform/platform.h b/runtime/platform/platform.h
 index 64f6332..854cb7b 100644
 --- a/runtime/platform/platform.h
@@ -4379,7 +4765,7 @@ index 213c5d1..623fb28 100644
  }
  static void test_silence(void) {   /* port 1 (VOICE, 256 samples) is open */
 diff --git a/runtime/ui/overlay.cpp b/runtime/ui/overlay.cpp
-index 276150e..3993a52 100644
+index 276150e..44dbd52 100644
 --- a/runtime/ui/overlay.cpp
 +++ b/runtime/ui/overlay.cpp
 @@ -51,11 +51,17 @@
@@ -4400,16 +4786,17 @@ index 276150e..3993a52 100644
  #include <cfloat>
  #include <cmath>
  #include <cstdio>
-@@ -70,6 +76,8 @@ extern "C" {
+@@ -70,6 +76,9 @@ extern "C" {
  int net_online(void); const char *net_online_needs(void);
  /* display.c */
  void display_set_paused(int on);
 +extern "C" int window_thor(void); extern "C" int window_lbp_pc(void);
++static int lbp_welcome_on(void); static void lbp_welcome_open(void); static void lbp_welcome_done(void); extern "C" void lbp_toast_hint(int pad);   /* (lbp_menu.inc) */
 +static const char *thor_of(const char *s) { return window_thor() ? thorlang::of(s) : s; }   /* (the system cards' words, in the game's language) */
  /* window.c */
  int window_get_aspect(void); void window_set_aspect(int mode);
  int window_get_fullscreen(void); void window_set_fullscreen(int on);
-@@ -84,7 +92,7 @@ int gfx_gpu_hud_supported(void);   /* the game names its HUD draws (RECOMP_HUD_D
+@@ -84,7 +93,7 @@ int gfx_gpu_hud_supported(void);   /* the game names its HUD draws (RECOMP_HUD_D
  int gfx_gpu_ssao_supported(void);   /* the game names its main 3D scene (RECOMP_SSAO): the ambient occlusion rows apply */
  int gfx_gpu_fsr_supported(void);   /* the game's pack verified FSR 3.1 (RECOMP_FSR_SUPPORTED): the anti-aliasing row offers it */
  int gfx_gpu_target_scale_supported(void);   /* the game names buffers it draws below the screen's resolution (RECOMP_TARGET_SCALE) */
@@ -4418,7 +4805,7 @@ index 276150e..3993a52 100644
  int display_pstv_looked(void);   /* display.c: the game asked for a PS TV's pad (the controller layout row applies) */
  /* window.c: the swapchain's size in pixels (0 x 0 before the first frame); wider aspect support */
  void window_pixel_size(uint32_t *w, uint32_t *h);
-@@ -113,6 +121,7 @@ static bool g_has_window;      /* overlay_init was given a real SDL_Window: the
+@@ -113,6 +122,7 @@ static bool g_has_window;      /* overlay_init was given a real SDL_Window: the
   * like every other flag that crosses those threads (rscale_req, osd_level_v). g_paused: Game > Pause
   * in the menu bar -- the game held (display.c, as for the menu) with nothing but a banner on screen */
  static std::atomic<bool> g_open, g_want_quit, g_want_capture, g_paused;
@@ -4426,7 +4813,7 @@ index 276150e..3993a52 100644
  static std::atomic<bool> g_intro;                 /* the touch card is up (the game paused under it) */
  static void intro_end(void); static void build_intro(void);
  static std::atomic<bool> g_prep_card;             /* the shader prep card is up (in the menu's open state: the game paused, input to the card) */
-@@ -131,7 +140,11 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
+@@ -131,7 +141,20 @@ int overlay_init(SDL_GPUDevice *device, SDL_Window *window, SDL_GPUTextureFormat
  	ImGuiIO &io = ImGui::GetIO();
  	io.IniFilename = nullptr;   /* never write imgui.ini into the game's own run directory */
  	/* (keyboard/gamepad navigation: set per frame in render_frame -- on with the full menu only) */
@@ -4435,11 +4822,20 @@ index 276150e..3993a52 100644
 +	{ struct stat st; static const char hand[] = "/system/fonts/ComingSoon.ttf"; if (stat(hand, &st) == 0) g_hand = io.Fonts->AddFontFromFileTTF(hand);
 +		static const char more[] = "/system/fonts/Roboto-Regular.ttf"; ImFontConfig fc; fc.MergeMode = true;   /* (the letters it lacks: Polish, Russian) */
 +		if (g_hand && stat(more, &st) == 0) io.Fonts->AddFontFromFileTTF(more, 0.0f, &fc); }   /* (Android's handwriting: the loading picture's) */
++	if (!g_hand && window_lbp_pc()) {   /* LittleBigPlanet on a computer: its menu's titles in a hand, the system's own (Segoe Print, Chalkboard), its
++		 * letters missing there (Chalkboard has no Cyrillic) from the system's plain face */
++		static const char *const hands[] = {"C:\\Windows\\Fonts\\segoepr.ttf", "C:\\Windows\\Fonts\\comic.ttf", "/System/Library/Fonts/Supplemental/ChalkboardSE.ttc",
++			"/System/Library/Fonts/Noteworthy.ttc", "/usr/share/fonts/truetype/comic-neue/ComicNeue-Bold.ttf", 0};
++		static const char *const plain[] = {"C:\\Windows\\Fonts\\segoeui.ttf", "/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc", 0};
++		struct stat st;
++		for (int i = 0; hands[i] && !g_hand; i++) if (stat(hands[i], &st) == 0) g_hand = io.Fonts->AddFontFromFileTTF(hands[i]);
++		if (g_hand) for (int i = 0; plain[i]; i++) if (stat(plain[i], &st) == 0) { ImFontConfig fc; fc.MergeMode = true; io.Fonts->AddFontFromFileTTF(plain[i], 0.0f, &fc); break; }
++	}
 +	   /* an explicit face: without one, ImGui 1.92's own automatic choice (vector vs. bitmap)
  		depends on a DPI scale the headless path never sets, and picks a degenerate (zero-size) one */
  	ui::apply(15.0f, 1.0f);     /* the launcher's look (ui_theme.h), a point smaller: the menu sits over a 960x544 game */
  	g_has_window = window != nullptr; g_window = window;
-@@ -166,7 +179,8 @@ int overlay_cancel_rebind(void) {   /* Escape: a rebind in progress stops, the m
+@@ -166,7 +189,8 @@ int overlay_cancel_rebind(void) {   /* Escape: a rebind in progress stops, the m
  /* every pause goes through here: display.c freezes the game's clock for exactly the time the menu is up
   * or Game > Pause is on, whichever lasts longer (overlay_game_paused is what display.c and window.c's
   * audio actually poll) */
@@ -4449,13 +4845,13 @@ index 276150e..3993a52 100644
  void overlay_open(void) { if (g_ctx) { intro_end(); g_open = true; apply_pause(); } }   /* (F10 over the touch card: it's skipped) */
  static void intro_end(void) {   /* the touch card, done or skipped: never again */
  	if (!g_intro) return;
-@@ -177,12 +191,19 @@ void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't
+@@ -177,12 +201,19 @@ void overlay_close(void) {   /* closing the menu resumes: a Game > Pause doesn't
  	if (g_layout_card) { g_layout_card = false; g_layout_ask = 0; g_layout_answer = 1; }   /* (Escape on the layout card: touch, the default) */
  	intro_end();
  	if (g_prep_card) { g_prep_card = false; gfx_gpu_shader_prep_skip(); }   /* (the card closed before the builds were done: Skip) */
 -	g_quit_card = false; g_rebind = g_prebind = -1; g_prebind_end = 0;
 +	g_quit_card = false; g_rebind = g_prebind = -1; g_prebind_end = 0; g_lbp_adv = false;
-+	if (window_lbp_pc() && g_open && !settings_has("lbp_pc_help_shown")) { settings_set_int("lbp_pc_help_shown", 1); settings_save(); }   /* (the first start's Help page: seen) */
++	if (window_lbp_pc() && g_open && lbp_welcome_on()) { lbp_welcome_done(); lbp_toast_hint(0); }   /* (the welcome guide closed with Esc / F10: seen, and the badge on where the settings are) */
  	g_open = false; g_paused = false; apply_pause();
  }
 -void overlay_toggle(void) { if (g_open) overlay_close(); else overlay_open(); }
@@ -4463,7 +4859,7 @@ index 276150e..3993a52 100644
 +extern "C" int overlay_thor_menu(void) { return g_thor_menu; }   /* (how many times so far: the lower screen's drawer opens and closes by it) */
 +void overlay_toggle(void) {
 +	static const bool full = [] { const char *e = std::getenv("RECOMP_FULL_MENU"); return e && *e == '1'; }();
-+	if (g_open) overlay_close(); else if (window_thor() && !full) g_thor_menu++; else overlay_open();
++	if (g_open) { if (lbp_welcome_on()) fprintf(stderr, "lbp menu: closed by the menu key\n"); overlay_close(); } else if (window_thor() && !full) g_thor_menu++; else overlay_open();
 +}
  void overlay_set_paused(int on) { if (g_ctx) { g_paused = on != 0; apply_pause(); } }
 -int overlay_game_paused(void) { return g_ctx && (g_open || g_paused); }
@@ -4472,7 +4868,7 @@ index 276150e..3993a52 100644
  int overlay_wants_quit(void) { return g_want_quit.exchange(false); }
  int overlay_quit_confirm(void) {   /* (window.c, on a request to close the window) 1: the card is up now; 0: it already was, or can't be: quit */
  	if (!g_ctx || !g_has_window || g_quit_card) return 0;
-@@ -281,6 +302,13 @@ static const char *const g_shortcuts[][3] = {
+@@ -281,6 +312,13 @@ static const char *const g_shortcuts[][3] = {
  	{"Mark the log (for a bug report: \"that just happened\")", "F5", "\u2014"},
  	{"Recentre the gyro", "\u2014", "R3"},
  };
@@ -4486,7 +4882,7 @@ index 276150e..3993a52 100644
  static void volume_slider(void) {   /* (the bar's Game menu) */
  	prefs_load();
  	float pct = P.vol * 100.0f;
-@@ -470,24 +498,26 @@ static void page_game(void) {
+@@ -470,24 +508,26 @@ static void page_game(void) {
  extern "C" int camera_light(void); extern "C" void camera_light_set(int on);
  static void section_label(const char *s) { ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.4f)); ImGui::PushStyleColor(ImGuiCol_Text, ui::accent); ImGui::TextUnformatted(s); ImGui::PopStyleColor(); }
  static void reference_table(const char *id, int (*count)(void), void (*row)(int, const char **, const char **, const char **)) {
@@ -4518,7 +4914,7 @@ index 276150e..3993a52 100644
  		ui::row("Play with", window_kbm_active() ? "Keyboard and mouse in use. Hold Alt (Option) to free the cursor -- it is then the touch screen."
  		                                          : "Controller in use. Automatic follows the last device you touch.");
  		{	static const char *const ids[3] = {"auto", "pad", "kbm"}, *const names[3] = {"Automatic##in", "Controller##in", "Keyboard & mouse##in"};
-@@ -504,6 +534,7 @@ static void page_controls(void) {
+@@ -504,6 +544,7 @@ static void page_controls(void) {
  		  if (ImGui::SliderFloat("##ms", &sens, 0.1f, 5.0f, "%.2f×", ImGuiSliderFlags_Logarithmic)) { settings_set_float("mouse_sens", sens); settings_save(); } }
  		ui::row("Invert vertical look");
  		{ bool inv = settings_int("mouse_invert", 0) != 0; if (ui::toggle("mi", &inv)) { settings_set_int("mouse_invert", inv ? 1 : 0); settings_save(); } }
@@ -4526,7 +4922,7 @@ index 276150e..3993a52 100644
  		ui::row("L and R buttons", "The shoulder pair that is the game's L and R (aim and fire in a shooter). The other pair holds the touch cursor, or is L2 and R2 in a PS TV layout.");
  		{ const char *b, *tr; shoulder_names(&b, &tr); char n0[40], n1[40]; snprintf(n0, sizeof n0, "Triggers (%s)##sb", tr); snprintf(n1, sizeof n1, "Bumpers (%s)##sb", b);
  		  const char *const names[2] = {n0, n1}; char cur[16]; int v = !strcmp(settings_str("shoulder_buttons", "triggers", cur, sizeof cur), "bumpers");
-@@ -524,6 +555,7 @@ static void page_controls(void) {
+@@ -524,6 +565,7 @@ static void page_controls(void) {
  		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2f×")) set_gyro_sens(P.gyro_sens);
  		ui::row("Recentre", "Makes the way the controller points now the centre. R3 does the same.");
  		if (ImGui::Button("Recentre the gyro")) motion_recenter();
@@ -4534,7 +4930,7 @@ index 276150e..3993a52 100644
  		ui::row("Rear camera", "What the Vita's camera sees -- Uncharted's parchment puzzles want a light. F7 switches the lamp.");
  		{	static const char *const ids[3] = {"light", "webcam", "dark"}, *const names[3] = {"A lamp##cam", "This computer's camera##cam", "Darkness##cam"};
  			char cur[16]; settings_str("camera", "light", cur, sizeof cur);
-@@ -531,14 +563,16 @@ static void page_controls(void) {
+@@ -531,14 +573,16 @@ static void page_controls(void) {
  			if (ui::segmented(names, 3, &v)) { settings_set_str("camera", ids[v]); settings_save(); }
  			if (v == 0) { bool lit = camera_light() != 0; ImGui::SameLine(); ImGui::TextDisabled("lamp"); ImGui::SameLine(); if (ui::toggle("lamp", &lit)) camera_light_set(lit ? 1 : 0); }
  		}
@@ -4553,7 +4949,7 @@ index 276150e..3993a52 100644
  		ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
  		const int nk = window_kb_count(), na = window_pad_count();
  		for (int i = 0; i < nk + (na - (nk - 4)); i++) {   // (the keys' rows; the pad's, from Cross on, share them; then the pad-only ones)
-@@ -548,7 +582,7 @@ static void page_controls(void) {
+@@ -548,7 +592,7 @@ static void page_controls(void) {
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (kb) { const char *k = window_kb_key_name(i); if (g_rebind == i) ImGui::TextColored(ui::accent, "Press a key…"); else ui::chip(k && *k ? k : "none", ui::text); }
  			ImGui::TableNextColumn();
@@ -4562,7 +4958,7 @@ index 276150e..3993a52 100644
  			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
  			if (a >= 0) { const int in = window_pad_input(a); if (g_prebind == a) ImGui::TextColored(ui::accent, "Press a button…"); else ui::chip(pad_input_label(in), in < 0 ? ui::muted : ui::text); }
  			ImGui::TableNextColumn();
-@@ -561,10 +595,12 @@ static void page_controls(void) {
+@@ -561,10 +605,12 @@ static void page_controls(void) {
  		}
  		ImGui::EndTable();
  	}
@@ -4578,7 +4974,7 @@ index 276150e..3993a52 100644
  	if (ui::rows_begin("bindscope")) {
  		ui::row("Different buttons for this game", "Off: every game uses the same keys and controller buttons. On: this game keeps its own, starting from the ones now.");
  		{ bool own = window_binds_own() != 0; if (ui::toggle("bo", &own)) window_binds_set_own(own ? 1 : 0); }
-@@ -583,24 +619,26 @@ static void page_help(void) {
+@@ -583,24 +629,26 @@ static void page_help(void) {
  		ImVec2 p = ImGui::GetCursorScreenPos(); const float h = ImGui::GetFontSize() * 1.5f;
  		ImGui::Dummy(ImVec2(ui::wordmark(ImGui::GetWindowDrawList(), p, h), h));
  	}
@@ -4609,7 +5005,7 @@ index 276150e..3993a52 100644
  	ImGuiIO &io = ImGui::GetIO();
  	const float em = ImGui::GetFontSize();
  	if (g_select_tab >= 0) { g_section = g_select_tab; g_select_tab = -1; }
-@@ -652,7 +690,7 @@ static void build_ui(void) {
+@@ -652,7 +700,7 @@ static void build_ui(void) {
  	ImGui::BeginChild("page", ImVec2(0, -foot), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
  	ImGui::PopStyleColor();
  	ui::heading(g_tab_names[g_section], em * 1.25f);
@@ -4618,7 +5014,7 @@ index 276150e..3993a52 100644
  	if (focus_page) { ImGui::SetKeyboardFocusHere(); focus_page = false; }   /* (the page's first control) */
  	ImGui::Dummy(ImVec2(0, em * 0.2f));
  	static void (*const pages[TAB_N])(void) = {page_display, page_performance, page_game, page_controls, page_help};
-@@ -660,8 +698,9 @@ static void build_ui(void) {
+@@ -660,8 +708,9 @@ static void build_ui(void) {
  	ImGui::EndChild();
  	/* the foot */
  	ImGui::Dummy(ImVec2(0, em * 0.15f));
@@ -4630,7 +5026,14 @@ index 276150e..3993a52 100644
  	else { ImGui::SameLine(); ImGui::TextDisabled("Esc, F10 or the PS button closes this menu"); }
  	const char *quit = quit_label();
  	float qw = ImGui::CalcTextSize(quit).x + ImGui::GetStyle().FramePadding.x * 2;
-@@ -706,8 +745,8 @@ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captu
+@@ -700,14 +749,14 @@ static bool g_touch_cursor;             /* overlay_touch_cursor: the pointer is
+ static bool g_skip_draw;                /* overlay_render_forced's warm-up frames: built (ImGui sizes its windows) but not drawn */
+ static float g_bar_h;                   /* the bar's height this frame, in points (0: none drawn) -- the HUD moves down by it */
+ 
+-void overlay_bar_dismiss(void) { if (!g_ctx) return; if (g_intro) intro_end(); else g_dismiss_req = true; }   /* (Escape: the touch card skipped, else the bar away) */
++void overlay_bar_dismiss(void) { if (!g_ctx) return; if (g_intro) intro_end(); else if (window_lbp_pc()) overlay_open(); else g_dismiss_req = true; }   /* (LittleBigPlanet on a computer: Escape opens its menu, as F10 -- the guide and the hint say so) */   /* (Escape: the touch card skipped, else the bar away) */
+ int overlay_mouse_captured(void) { return g_ctx && g_has_window && g_mouse_captured; }
+ 
  static void menu_game(void) {
  	if (ImGui::MenuItem(g_paused ? "Resume" : "Pause")) overlay_set_paused(!g_paused);
  	ImGui::TextUnformatted("Volume"); ImGui::SameLine(); volume_slider();
@@ -4641,7 +5044,7 @@ index 276150e..3993a52 100644
  	ImGui::Separator();
  	if (ImGui::MenuItem(quit_label())) g_want_quit = true;
  }
-@@ -841,7 +880,7 @@ extern "C" void overlay_toast_titled(const char *title, const char *body, double
+@@ -841,7 +890,7 @@ extern "C" void overlay_toast_titled(const char *title, const char *body, double
  	std::lock_guard<std::mutex> l(g_toast_mx);
  	if (g_toast_qn == 8) { std::memmove(g_toast_q, g_toast_q + 1, sizeof g_toast_q[0] * 7); g_toast_qn--; }   /* (a burst: the oldest unseen goes) */
  	Toast &q = g_toast_q[g_toast_qn++];
@@ -4650,7 +5053,7 @@ index 276150e..3993a52 100644
  	q.start = 0; q.until = seconds;   /* (a duration until taken in) */
  }
  extern "C" void overlay_toast(const char *msg, double seconds) { overlay_toast_titled(nullptr, msg, seconds); }
-@@ -922,8 +961,8 @@ static void build_toasts(float w, float hgt, double t) {
+@@ -922,8 +971,8 @@ static void build_toasts(float w, float hgt, double t) {
  }
  /* Game > Pause (not the menu): the picture stays, with this over it */
  static void build_pause_banner(float w, float hgt) {
@@ -4661,7 +5064,7 @@ index 276150e..3993a52 100644
  	const ImVec2 s1 = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, l1), s2 = font->CalcTextSizeA(fs * 0.5f, FLT_MAX, 0.0f, l2);
  	const float pad = 12, bw = fmaxf(s1.x, s2.x) + 2 * pad, bh = s1.y + s2.y + 3 * pad;
  	const ImVec2 p0(w * 0.5f - bw * 0.5f, hgt * 0.5f - bh * 0.5f), p1(p0.x + bw, p0.y + bh);
-@@ -950,6 +989,12 @@ static void build_marks(void) {
+@@ -950,6 +999,12 @@ static void build_marks(void) {
  	if (g_rear[2] > 0) dl->AddRect(ImVec2(g_rear[0], g_rear[1]), ImVec2(g_rear[0] + g_rear[2], g_rear[1] + g_rear[3]), IM_COL32(255, 170, 60, 140), 0.0f, 2.0f);   /* (rounding 0, thickness 2: ImGui 1.92.8+ argument order -- the old (0, 0, 2.0f) put 2 in `flags`, an ImGui user-error assert) */
  	for (int i = 0; i < g_nmarks; i++) {
  		const OverlayMark &m = g_marks[i];
@@ -4674,7 +5077,7 @@ index 276150e..3993a52 100644
  		ImU32 col = m.rear ? IM_COL32(255, 170, 60, 230) : IM_COL32(80, 200, 255, 230);   /* rear orange, front blue */
  		float r = m.cursor ? 14.f : 10.f;
  		if (m.pressed) dl->AddCircleFilled(ImVec2(m.x, m.y), r, (col & 0x00ffffff) | IM_COL32(0, 0, 0, 120));
-@@ -993,14 +1038,14 @@ static void build_save_dialog(float w, float hgt) {
+@@ -993,14 +1048,14 @@ static void build_save_dialog(float w, float hgt) {
  	ImGui::SetWindowFontScale(s);
  	const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled), txt = ImGui::GetColorU32(ImGuiCol_Text);
  	if (kind == SAVEDLG_LIST) {
@@ -4691,7 +5094,7 @@ index 276150e..3993a52 100644
  		else {
  			const float lh = ImGui::GetTextLineHeight(), rowh = 3 * lh + 12 * s;
  			ImGui::BeginChild("rows", ImVec2(0, (rowh + ImGui::GetStyle().ItemSpacing.y) * (float)(v.nrows < 5 ? v.nrows : 5)));
-@@ -1019,17 +1064,17 @@ static void build_save_dialog(float w, float hgt) {
+@@ -1019,17 +1074,17 @@ static void build_save_dialog(float w, float hgt) {
  					dl->AddText(font, fs, ImVec2(p.x + rw - dw - 6 * s, p.y + 4 * s), dim, r.date);
  					if (r.sub[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 6 * s + lh), txt, r.sub);
  					if (r.detail[0]) dl->AddText(font, fs, ImVec2(p.x + 6 * s, p.y + 8 * s + 2 * lh), dim, r.detail);
@@ -4713,7 +5116,7 @@ index 276150e..3993a52 100644
  		ImGui::Spacing();
  		if (g_sd_armed && (keys_pressed(K_SIDE) || keys_pressed(K_UP) || keys_pressed(K_DOWN))) g_sd_sel ^= 1;
  		static const char *const names[2] = {"Yes", "No"};
-@@ -1037,15 +1082,15 @@ static void build_save_dialog(float w, float hgt) {
+@@ -1037,15 +1092,15 @@ static void build_save_dialog(float w, float hgt) {
  			if (b) ImGui::SameLine();
  			const bool sel = g_sd_sel == b;
  			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
@@ -4732,7 +5135,7 @@ index 276150e..3993a52 100644
  		if (v.percent >= 0) ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0));
  	}
  	ImGui::End();
-@@ -1084,7 +1129,7 @@ static void build_msg_dialog(float w, float hgt) {
+@@ -1084,7 +1139,7 @@ static void build_msg_dialog(float w, float hgt) {
  	ImGui::SetNextWindowBgAlpha(0.95f);
  	ImGui::Begin("##msgdlg", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
  	ImGui::SetWindowFontScale(s);
@@ -4741,7 +5144,7 @@ index 276150e..3993a52 100644
  	if (v.percent >= 0) { ImGui::Spacing(); ImGui::ProgressBar(v.percent / 100.0f, ImVec2(-1, 0)); }
  	if (kind == 1) {
  		ImGui::Spacing();
-@@ -1101,14 +1146,14 @@ static void build_msg_dialog(float w, float hgt) {
+@@ -1101,14 +1156,14 @@ static void build_msg_dialog(float w, float hgt) {
  			const bool sel = g_md_sel == b;
  			if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
  			ImGui::PushID(b);
@@ -4758,7 +5161,7 @@ index 276150e..3993a52 100644
  		                                : (v.enter_circle ? "Circle / Enter: choose" : "Cross / Enter: choose"));
  	}
  	ImGui::End();
-@@ -1149,6 +1194,28 @@ static void build_ime_dialog(float w, float hgt) {
+@@ -1149,6 +1204,28 @@ static void build_ime_dialog(float w, float hgt) {
  	const bool pad_ok = g_ime_armed && ImGui::IsKeyPressed(kok, false), cancel = g_ime_armed && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(kback, false));
  	const unsigned maxlen = v.maxlen; const int type = v.type; const bool multi = v.multiline, pass = v.password;
  	char title[520], label[16]; snprintf(title, sizeof title, "%s", v.title); snprintf(label, sizeof label, "%s", v.enter_label);
@@ -4787,7 +5190,7 @@ index 276150e..3993a52 100644
  	if (g_cdlg_demo != 2) imedlg_release();
  	ime_text_input(true);
  	const float s = w >= 1400 ? 2.0f : 1.0f;
-@@ -1169,18 +1236,71 @@ static void build_ime_dialog(float w, float hgt) {
+@@ -1169,18 +1246,71 @@ static void build_ime_dialog(float w, float hgt) {
  	ImGui::TextDisabled("%u / %u", (unsigned)cdlg_utf16_units(g_ime_buf), maxlen);
  	bool ok = (enter && !multi) || pad_ok, cancelled = cancel;
  	if (ImGui::Button(label, ImVec2(100 * s, 0))) ok = true;
@@ -4854,20 +5257,21 @@ index 276150e..3993a52 100644
  	const double t = ImGui::GetTime();
  	g_bar_h = 0;
 +	draw_labels();
-+	if (g_has_window && window_thor()) {
++	if (g_has_window && (window_thor() || window_lbp_pc())) {   /* (the loading picture over the game's own load screens: LittleBigPlanet's on a computer too) */
 +		const double l = g_paused ? 0 : gfx_gpu_loading();
 +		if (l > 0 || g_craft > 0 || g_craft_since >= 0) craft_step(l > 0.2, l > 0.2 ? 1 - expf(-(float)l / 9) : 1);
 +	}
  	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
  	if (g_dismiss_req) {   /* Escape: the menus close, the bar leaves, and the pointer sitting in the top zone doesn't bring it straight back */
  		g_dismiss_req = false;
-@@ -1190,9 +1310,12 @@ static void build_closed(void) {
+@@ -1190,9 +1320,13 @@ static void build_closed(void) {
  	if (g_has_window) {
  		if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
  			g_toast_checked = true;
 -			if (!settings_has("touch_intro_shown")) {   /* the player's first game: the touch card first (it says where the menu is too) */
 +			if (window_lbp_pc()) {   /* LittleBigPlanet on a computer: its own menu, at Help, the first time (how to touch, tilt, shake) */
-+				if (!settings_has("lbp_pc_help_shown")) { extern int g_lbp_tab_first; g_lbp_tab_first = 1; overlay_open(); }
++				if (!settings_has("lbp_pc_welcome_shown")) { lbp_welcome_open(); overlay_open(); }   /* (the welcome guide: lbp_menu.inc) */
++				else if (const char *e = std::getenv("RECOMP_LBP_MENU_TAB")) { g_lbp_tab_req = atoi(e) - 1; overlay_open(); }   /* (a test's look at a page) */
 +				else lbp_toast_hint(0);   /* (every start after: a badge says where the settings and the controls are) */
 +			} else if (!settings_has("touch_intro_shown") && !window_thor()) {   /* (the Thor's app shows its own card) */   /* the player's first game: the touch card first (it says where the menu is too) */
  				g_intro = true; settings_set_int("menu_hint_shown", 1); settings_save(); g_paused = true; apply_pause();
@@ -4876,7 +5280,7 @@ index 276150e..3993a52 100644
  		}
  		const ImVec2 m = io.MousePos;
  		const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
-@@ -1200,13 +1323,13 @@ static void build_closed(void) {
+@@ -1200,13 +1334,13 @@ static void build_closed(void) {
  		const bool in_hot = inside && m.y <= HOT_PX;
  		if (!in_hot) { g_hot_since = -1; g_hot_block = false; }
  		else if (g_hot_since < 0) g_hot_since = t;
@@ -4892,7 +5296,7 @@ index 276150e..3993a52 100644
  		g_tab_a += (tab_target - g_tab_a) * (dt > 0.1f ? 1.0f : dt * 8.0f);
  		if ((tab_target == 0.0f && g_tab_a < 0.02f) || g_bar_vis > 0.01f) g_tab_a = 0;   /* (gone at once as the bar arrives: the two never overlap) */
  		/* the OS cursor: hidden after a few seconds still over the picture, back the moment it moves */
-@@ -1227,7 +1350,7 @@ static void build_closed(void) {
+@@ -1227,7 +1361,7 @@ static void build_closed(void) {
  		if (g_layout_ask && !g_layout_card && !g_intro && !g_open) { g_layout_card = true; g_open = true; apply_pause(); }   /* (the game waits for it: before the prep card) */
  		else if (ps == 1 && !g_intro && !g_open && !g_layout_card) { g_prep_card = true; g_open = true; apply_pause(); }
  		else if (ps == 2 && total > 0) build_prep_corner(w, hgt, done, total);
@@ -4901,7 +5305,15 @@ index 276150e..3993a52 100644
  	}
  	if (g_bar_vis > 0) build_bar(w);
  	if (g_tab_a > 0) build_tab(w, t);
-@@ -1538,9 +1661,10 @@ static void build_prep(void) {
+@@ -1248,6 +1382,7 @@ static void build_closed(void) {
+ static void render_frame(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t w, uint32_t h, double dt_s, bool have_window, void (*build)(void) = build_ui) {
+ 	if (!g_ctx || !w || !h) return;
+ 	ImGui::SetCurrentContext(g_ctx);
++	if (have_window && window_lbp_pc()) lbp_ui_size_apply();   /* (the menu's size: lbp_menu.inc) */
+ 	ImGuiIO &io = ImGui::GetIO();
+ 	/* keyboard and gamepad navigation only while the full menu is up: the bar is pointer-only, and while
+ 	 * it's closed a game's keys and pad are the game's (window.c forwards only mouse events then) */
+@@ -1538,9 +1673,10 @@ static void build_prep(void) {
  	else ps = gfx_gpu_shader_prep(&done, &total, &eta);
  	if (ps != 1) {   /* the builds are done (or the card was never meant): back to the game */
  		g_prep_card = false; g_open = false; g_paused = false; apply_pause();
@@ -4913,7 +5325,7 @@ index 276150e..3993a52 100644
  	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
  	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.78f));   /* (the paused game, dimmed behind it) */
  	const float cw = fminf(vp->Size.x - 2 * em, 30 * em);
-@@ -1550,7 +1674,7 @@ static void build_prep(void) {
+@@ -1550,7 +1686,7 @@ static void build_prep(void) {
  	ImGui::Begin("##prepcard", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
  	ui::heading("Preparing shaders", em * 1.35f);
  	const char *game = std::getenv("RECOMP_GAME_NAME"); char body[256];
@@ -4922,7 +5334,7 @@ index 276150e..3993a52 100644
  	ImGui::TextWrapped("%s", body);
  	ImGui::Dummy(ImVec2(0, em * 0.3f));
  	char a[16], b[16], over[48]; fmt_count(a, sizeof a, done); fmt_count(b, sizeof b, total); snprintf(over, sizeof over, "%s of %s", a, b);
-@@ -1621,19 +1745,19 @@ static void build_quit(void) {
+@@ -1621,19 +1757,19 @@ static void build_quit(void) {
  	const ImGuiViewport *vp = ImGui::GetMainViewport(); const float em = ImGui::GetFontSize();
  	ImGui::GetBackgroundDrawList()->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), ui::u32(ui::bg, 0.55f));
  	const char *game = std::getenv("RECOMP_GAME_NAME"); char title[160];
@@ -4946,7 +5358,7 @@ index 276150e..3993a52 100644
  	ImGui::PopStyleColor();
  	ImGui::End();
  	ImGui::PopStyleVar();
-@@ -1648,7 +1772,7 @@ void overlay_marks(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t w
+@@ -1648,7 +1784,7 @@ void overlay_marks(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint32_t w
  	/* headless (the dump's HUD check): only with something to show. Windowed: every present -- the bar's
  	 * hover and timers, the cursor and the capture flag live in this frame (a frame that draws nothing is
  	 * a few microseconds of CPU and no render pass: render_frame) */
@@ -4955,7 +5367,7 @@ index 276150e..3993a52 100644
  	g_marks = marks; g_nmarks = n;
  	for (int i = 0; i < 4; i++) g_rear[i] = rear_rect ? rear_rect[i] : 0;
  	render_frame(cmd, target, w, h, dt_s, g_has_window, build_closed);
-@@ -1674,6 +1798,7 @@ void overlay_render_forced(SDL_GPUDevice *device, SDL_GPUTexture *target, uint32
+@@ -1674,6 +1810,7 @@ void overlay_render_forced(SDL_GPUDevice *device, SDL_GPUTexture *target, uint32
  	g_nmarks = 0; g_rear[2] = 0; g_nosd = 0;
  	if (!ui || !*ui || !strncmp(ui, "menu", 4)) {
  		/* "menu:<tab>" opens the full menu on that page (the tab bar applies a selection on its next layout) */
@@ -5004,7 +5416,7 @@ index 064594b..defbdef 100644
  	return io.Fonts->AddFontDefaultVector();
  }
 diff --git a/runtime/ui/window.c b/runtime/ui/window.c
-index 24f7e93..52764ad 100644
+index 24f7e93..452e146 100644
 --- a/runtime/ui/window.c
 +++ b/runtime/ui/window.c
 @@ -28,6 +28,10 @@
@@ -5018,7 +5430,18 @@ index 24f7e93..52764ad 100644
  #include <SDL3/SDL.h>
  #include "gpulock.h"   /* every SDL submit/fence call below is the locked one: Homebrew SDL 3.4.16's Metal fence race, see that header */
  #include <pthread.h>
-@@ -94,6 +98,32 @@ enum { TP_FINGERS = 2, REAR_Y0 = 108, REAR_Y1 = 889 };
+@@ -90,10 +94,45 @@ static volatile int touch_down, touch_x, touch_y;   /* the mouse as the front to
+  * panel as the left one does the front. Panels: front 0..1919 x 0..1087, rear 0..1919 x 108..889
+  * (display.c's sceTouchGetPanelInfo). Written by this thread, read by the game's through
+  * window_touch_contacts. */
+-enum { TP_FINGERS = 2, REAR_Y0 = 108, REAR_Y1 = 889 };
++enum { TP_FINGERS = 2 };
++/* the rear panel's rows: the Vita's 108..889; LittleBigPlanet on a computer, the whole picture's -- its rear touches land
++ * where they are drawn, and the band left the top and bottom of the screen out of reach (the first PC tester: "the box
++ * doesn't take the full screen", 2026-12-17). RECOMP_REAR_FULL=0: the Vita's band there too. display.c reports the same */
++int window_rear_y0(void); int window_rear_y1(void);
++#define REAR_Y0 window_rear_y0()
++#define REAR_Y1 window_rear_y1()
  static volatile int tp_down[TP_FINGERS], tp_port[TP_FINGERS], tp_x[TP_FINGERS], tp_y[TP_FINGERS];
  /* a touchscreen's own fingers (screen_finger): the front panel where each touches the picture, the rear with RB held as it lands */
  enum { ST_FINGERS = 6 };
@@ -5036,6 +5459,9 @@ index 24f7e93..52764ad 100644
 + * tilts); the mouse touches (left the front, right the rear: no mouse look, the game has none); the menu is the game's own
 + * (overlay.cpp's LBP menu) */
 +int window_lbp_pc(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_LBP_MENU"); v = !window_thor() && e && *e == '1'; } return v; }
++static int rear_full(void) { static int v = -1; if (v < 0) { const char *e = getenv("RECOMP_REAR_FULL"); v = window_lbp_pc() && !(e && *e == '0'); } return v; }
++int window_rear_y0(void) { return rear_full() ? 0 : 108; }
++int window_rear_y1(void) { return rear_full() ? 1087 : 889; }
 +static int mouse_look_on(void) { return settings_int("mouse_look", window_lbp_pc() ? 0 : 1); }
 +void window_thor_rear_finger(int id, float nx, float ny, int down) {
 +	if (id < 0 || id >= EXT_FINGERS) return;
@@ -5051,7 +5477,24 @@ index 24f7e93..52764ad 100644
  static volatile int st_down[ST_FINGERS], st_port[ST_FINGERS], st_x[ST_FINGERS], st_y[ST_FINGERS]; static SDL_FingerID st_id[ST_FINGERS];
  /* A contact the game must see. It reads the panels once a frame, and a trackpad's tap-to-click (or a quick tap of a touchpad)
   * goes down and up within a few milliseconds: between two reads, it touched nothing (LittleBigPlanet at 25-30 fps took
-@@ -126,7 +156,62 @@ static int shoulders_swapped;
+@@ -107,7 +146,7 @@ static void hold_down(TouchHold *h) { h->read = 0; h->up = 0; h->t0 = now_us();
+ static int hold_release(TouchHold *h) { if (h->read && now_us() - h->t0 >= TOUCH_MIN_US) { h->up = 0; return 1; } h->up = 1; return 0; }   /* 1: lift it now */
+ static int hold_due(TouchHold *h) { h->read = 1; if (h->up && now_us() - h->t0 >= TOUCH_MIN_US) { h->up = 0; return 1; } return 0; }   /* a read reported it: 1 when its release is due */
+ static volatile int cur_mode;              /* 0 off, 1 front (LB held), 2 rear (RB held) */
+-static volatile int cur_down, cur_x[2] = {960, 960}, cur_y[2] = {544, (REAR_Y0 + REAR_Y1) / 2};
++static volatile int cur_down, cur_x[2] = {960, 960}, cur_y[2] = {544, 498};
+ /* Two cursors (two-finger gestures -- Killzone's valves): while a bumper is held, once BOTH sticks have moved the cursor
+  * splits in two -- the left stick keeps the first, the right stick steers a second that starts where the first was -- and
+  * the press (Cross, L2 or R2) puts both down. Until then either stick moves the one cursor, as before, so one-finger use
+@@ -115,6 +154,7 @@ static volatile int cur_down, cur_x[2] = {960, 960}, cur_y[2] = {544, (REAR_Y0 +
+ static volatile int cur2_on, cur2_x[2], cur2_y[2];
+ static int cur_used_l, cur_used_r;
+ static int cur_cross, cur_trig[2];   /* what holds the cursor touch down: Cross, L2, R2 (cur_down = any of them) */
++static volatile int cur_front;   /* LittleBigPlanet on a computer, L2's cursor up: Circle touches the front panel there (Cross the rear) */
+ static int trig_touch[2];            /* this trigger pressed a cursor touch: no L/R to the game until it is let go */
+ static volatile int mouse_rear_down, mouse_rear_x, mouse_rear_y;
+ static int lb_held, rb_held, ltrig_on, rtrig_on;   /* the pair that holds the touch cursor; the pair that is L and R (pad_second, pad_main) */
+@@ -126,7 +166,62 @@ static int shoulders_swapped;
  static volatile int pad_gyro;               /* the pad has a gyroscope and accelerometer streaming (motion.c) */
  void motion_feed_accel(const float s[3], uint64_t t_ns); void motion_feed_gyro(const float s[3], uint64_t t_ns);
  void motion_recenter(void); void motion_pause(void); void motion_lost(void); void motion_feed_virtual(float angle, uint64_t t_ns); int motion_use_virtual(int on, float *roll);
@@ -5115,7 +5558,7 @@ index 24f7e93..52764ad 100644
  static SDL_Window *win;
  
  /* ---- keyboard + mouse (settings "input_mode": auto | pad | kbm, default auto; "mouse_look" 1, "mouse_sens"
-@@ -199,7 +284,7 @@ static void kb_reload(void) {   /* the bindings from settings (at start, and whe
+@@ -199,7 +294,7 @@ static void kb_reload(void) {   /* the bindings from settings (at start, and whe
  		SDL_Keycode k = SDL_GetKeyFromName(name);
  		kb_binds[i].kc = k != SDLK_UNKNOWN ? k : SDL_GetKeyFromName(kb_binds[i].def);
  	}
@@ -5124,7 +5567,7 @@ index 24f7e93..52764ad 100644
  	char pb[32]; pb_resolve(&pbind, pb_get, pb, shoulders_swapped); pb_loaded = 1;
  }
  int window_kb_count(void) { return KB_N; }
-@@ -306,6 +391,7 @@ void window_set_aspect(int mode) {
+@@ -306,6 +401,7 @@ void window_set_aspect(int mode) {
  int window_get_fullscreen(void) { return win && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; }
  void window_set_fullscreen(int on) {
  	if (win) SDL_SetWindowFullscreen(win, on != 0);
@@ -5132,7 +5575,7 @@ index 24f7e93..52764ad 100644
  	settings_set_int("fullscreen", on != 0); settings_save();
  }
  /* ---- wider aspect ratios (settings "aspect_ratio": native | 21:9 | 32:9 | window): the factor k the game's
-@@ -353,6 +439,17 @@ static void present_rect(float ww, float wh, float sw, float sh,
+@@ -353,6 +449,17 @@ static void present_rect(float ww, float wh, float sw, float sh,
  	}
  	}
  }
@@ -5150,7 +5593,7 @@ index 24f7e93..52764ad 100644
  /* the mouse (window points) as a front-panel position, through present_rect's own picture (fit,
   * stretch or filled and cropped). Outside the visible picture: 0, unless clamping a drag to its
   * edge. present_rect's source rect is in 960x544 "screen" points; the touch panel is exactly double
-@@ -402,12 +499,13 @@ void window_controls_row(int i, const char **action, const char **key, const cha
+@@ -402,12 +509,13 @@ void window_controls_row(int i, const char **action, const char **key, const cha
  	*action = ctrl_rows[i][0]; *key = ctrl_rows[i][1]; *pad = ctrl_rows[i][2];
  	if (!pb_loaded) kb_reload();
  	#define LAB(a) (pad_labeller ? pad_labeller(pbind.in[a]) : pb_input_name(pbind.in[a]))
@@ -5166,7 +5609,13 @@ index 24f7e93..52764ad 100644
  	else if (i == 4) { snprintf(buf[i], sizeof buf[i], "%s / %s / %s / %s", LAB(PBA_L2), LAB(PBA_R2), LAB(PBA_L3), LAB(PBA_R3)); *pad = buf[i]; }
  	#undef LAB
  }
-@@ -460,6 +558,7 @@ int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max) {
+@@ -455,11 +563,13 @@ int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max) {
+ 	if (port == 0 && touch_down) { ADD(1, touch_x, touch_y); if (hold_due(&hold_mouse[0])) touch_down = 0; }
+ 	if (port == 1 && mouse_rear_down) { ADD(1, mouse_rear_x, mouse_rear_y); if (hold_due(&hold_mouse[1])) mouse_rear_down = 0; }
+ 	if (cur_down && cur_mode == port + 1) ADD(2, cur_x[port], cur_y[port]);
++	if (port == 0 && cur_front && cur_mode == 2) ADD(7, cur_x[1], cur_y[1]);   /* (key 7: L2's cursor, Circle's touch of the front) */
+ 	if (cur_down && cur2_on && cur_mode == port + 1) ADD(3, cur2_x[port], cur2_y[port]);   /* (the second cursor: key 3) */
+ 	if (port == 0 && flick_down) ADD(4, flick_x, flick_y);   /* (a right-stick flick's swipe: key 4) */
  	if (port == 0 && twist_down) { ADD(5, twist_x[0], twist_y[0]); ADD(6, twist_x[1], twist_y[1]); }   /* (a twist's two fingers: keys 5, 6) */
  	for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i] && tp_port[i] == port) { ADD(10 + i, tp_x[i], tp_y[i]); if (hold_due(&hold_tp[i])) tp_down[i] = 0; }
  	for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i] == port) { ADD(20 + i, st_x[i], st_y[i]); if (hold_due(&hold_st[i])) st_down[i] = 0; }   /* (a touchscreen's fingers: keys 20+) */
@@ -5174,7 +5623,16 @@ index 24f7e93..52764ad 100644
  	#undef ADD
  	if (n && port >= 0 && port < 2) last_touch_key[port] = keys[0];
  	return n;
-@@ -501,6 +600,66 @@ static void finger_script(void) {
+@@ -470,7 +580,7 @@ static int touchpad_active(void) { for (int i = 0; i < TP_FINGERS; i++) if (tp_d
+ static void gamepad_touch_release(void) {
+ 	motion_pause();   /* (and the gyro: the next sample starts a fresh interval) */
+ 	for (int i = 0; i < TP_FINGERS; i++) tp_down[i] = 0;
+-	cur_down = 0; cur_mode = 0; lb_held = rb_held = 0; ltrig_on = rtrig_on = 0; ptrig[0] = ptrig[1] = 0;
++	cur_down = 0; cur_mode = 0; cur_front = 0; lb_held = rb_held = 0; ltrig_on = rtrig_on = 0; ptrig[0] = ptrig[1] = 0;
+ 	cur2_on = 0; cur_used_l = cur_used_r = 0; cur_cross = cur_trig[0] = cur_trig[1] = 0; trig_touch[0] = trig_touch[1] = 0;
+ 	twist_pad = 0; twist_down = twist_drag;
+ 	mouse_rear_down = 0;
+@@ -501,6 +611,138 @@ static void finger_script(void) {
  		p = strchr(p, ';'); if (p) p++;
  	}
  }
@@ -5191,13 +5649,22 @@ index 24f7e93..52764ad 100644
 +		if (display_frames() < f) break;
 +		int w = 0, h = 0; SDL_GetWindowSize(win, &w, &h);
 +		SDL_Event ev; SDL_zero(ev);
-+		static SDL_Joystick *vj;   /* "pd|pu:button" / "pa:axis:value" (SDL's gamepad names: leftshoulder, lefttrigger, leftx, a, ...): a virtual controller's */
-+		if (kind[0] == 'p') {
-+			if (!vj) {
-+				SDL_VirtualJoystickDesc d; SDL_INIT_INTERFACE(&d); d.type = SDL_JOYSTICK_TYPE_GAMEPAD; d.naxes = SDL_GAMEPAD_AXIS_COUNT; d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT; d.name = "Script pad";
-+				const SDL_JoystickID id = SDL_AttachVirtualJoystick(&d); vj = id ? SDL_OpenJoystick(id) : NULL;
-+				fprintf(stderr, "    input script: virtual pad %s\n", vj ? "attached" : SDL_GetError());
++		/* "pd|pu:button" / "pa:axis:value" (SDL's gamepad names: leftshoulder, lefttrigger, leftx, a, ...): a virtual controller's;
++		 * "qd|qu|qa": a second one's. RECOMP_SCRIPT_PADS="name/kind,name/kind" names them (kind gamepad or guitar), both attached
++		 * at the first: two controllers of one name, a guitar first (the first PC tester's) */
++		static SDL_Joystick *vjs[2]; static int vjs_on;
++		if (kind[0] == 'p' || kind[0] == 'q') {
++			if (!vjs_on) {
++				vjs_on = 1; const char *e = getenv("RECOMP_SCRIPT_PADS"); char spec[160]; snprintf(spec, sizeof spec, "%s", e ? e : "Script pad/gamepad");
++				char *save = 0; int k = 0;
++				for (char *t = strtok_r(spec, ",", &save); t && k < 2; t = strtok_r(0, ",", &save), k++) {
++					char *sl = strchr(t, '/'); const int guitar = sl && !strcmp(sl + 1, "guitar"); if (sl) *sl = 0;
++					SDL_VirtualJoystickDesc d; SDL_INIT_INTERFACE(&d); d.type = guitar ? SDL_JOYSTICK_TYPE_GUITAR : SDL_JOYSTICK_TYPE_GAMEPAD; d.naxes = SDL_GAMEPAD_AXIS_COUNT; d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT; d.name = t;
++					const SDL_JoystickID id = SDL_AttachVirtualJoystick(&d); vjs[k] = id ? SDL_OpenJoystick(id) : NULL;
++					fprintf(stderr, "    input script: virtual pad %d (%s, %s) %s\n", k + 1, t, guitar ? "guitar" : "gamepad", vjs[k] ? "attached" : SDL_GetError());
++				}
 +			}
++			SDL_Joystick *vj = vjs[kind[0] == 'q'];
 +			if (vj && kind[1] == 'a') SDL_SetJoystickVirtualAxis(vj, SDL_GetGamepadAxisFromString(arg), (Sint16)x);
 +			else if (vj) SDL_SetJoystickVirtualButton(vj, SDL_GetGamepadButtonFromString(arg), kind[1] == 'd');
 +			fprintf(stderr, "    input script: frame %llu: %s %s %.0f\n", (unsigned long long)display_frames(), kind, arg, x);
@@ -5234,14 +5701,77 @@ index 24f7e93..52764ad 100644
 +	if (!lg) return;
 +	static char last[200];
 +	char now[200];
-+	snprintf(now, sizeof now, "buttons %08x sticks %3u %3u %3u %3u touch %d %d,%d rear %d %d,%d l2_rear %d tilt %d tray %.2f %.2f cursor %d %d",
-+	         (unsigned)buttons, sticks[0], sticks[1], sticks[2], sticks[3], touch_down, touch_x, touch_y, mouse_rear_down, mouse_rear_x, mouse_rear_y, l2_rear, thor_tilt, thor_xy[0], thor_xy[1], cur_mode, cur_down);
++	snprintf(now, sizeof now, "buttons %08x sticks %3u %3u %3u %3u touch %d %d,%d rear %d %d,%d l2_rear %d tilt %d tray %.2f %.2f cursor %d %d front %d at %d,%d",
++	         (unsigned)buttons, sticks[0], sticks[1], sticks[2], sticks[3], touch_down, touch_x, touch_y, mouse_rear_down, mouse_rear_x, mouse_rear_y, l2_rear, thor_tilt, thor_xy[0], thor_xy[1], cur_mode, cur_down, cur_front, cur_x[1], cur_y[1]);
 +	if (strcmp(now, last)) { strcpy(last, now); fprintf(stderr, "    input: frame %llu: %s\n", (unsigned long long)display_frames(), now); }
++}
++/* ---- which controller plays. Every controller is open (so a press on any is seen); only the chosen one's buttons and sticks
++ * reach the game. Settings "pad_choice": "" automatic -- the one a button was last pressed on (first: the first real
++ * gamepad) -- else one controller's key, its name and which of that name ("Xbox 360 Controller#2"). By name alone wasn't
++ * enough: the first PC tester's Guitar Hero guitar and their Manba both said "Xbox 360 Controller" (XInput's), and the guitar,
++ * first, was taken (2026-12-17). A guitar, drums, a wheel, a flight stick or a dance mat SDL can tell as one never takes over
++ * by itself. The menu lists them (window_pad_info) and asks for another pick (window_pad_repick); the window's loop does it. */
++#define PADS 8
++static volatile int pad_repick;
++static SDL_Gamepad *pads[PADS];                 /* (the loop's) every controller connected */
++static SDL_JoystickID pad_auto;                 /* automatic's: the one last pressed */
++typedef struct { char name[64], key[72]; int kind, active; uint64_t pressed; } PadInfo;   /* kind: 0 gamepad, 1 guitar/drums/wheel... */
++static PadInfo pad_info[PADS]; static volatile int pad_count; static char pad_current[64];
++static pthread_mutex_t pad_lock = PTHREAD_MUTEX_INITIALIZER;
++void window_pad_repick(void) { __atomic_store_n(&pad_repick, 1, __ATOMIC_RELAXED); }
++/* (any thread) the list for the menu: name, key, kind, playing now, ms since its last button (-1: none yet) */
++int window_pad_info(int i, char name[64], char key[72], int *kind, int *active, int *ago_ms) {
++	pthread_mutex_lock(&pad_lock);
++	const int ok = i >= 0 && i < pad_count;
++	if (ok) { memcpy(name, pad_info[i].name, 64); memcpy(key, pad_info[i].key, 72); *kind = pad_info[i].kind; *active = pad_info[i].active;
++		*ago_ms = pad_info[i].pressed ? (int)(SDL_GetTicks() - pad_info[i].pressed) : -1; }
++	pthread_mutex_unlock(&pad_lock);
++	return ok;
++}
++int window_pads_connected(void) { return __atomic_load_n(&pad_count, __ATOMIC_RELAXED); }
++static int pad_kind_ok(SDL_JoystickID id) {
++	switch (SDL_GetJoystickTypeForID(id)) {
++	case SDL_JOYSTICK_TYPE_GUITAR: case SDL_JOYSTICK_TYPE_DRUM_KIT: case SDL_JOYSTICK_TYPE_WHEEL: case SDL_JOYSTICK_TYPE_FLIGHT_STICK:
++	case SDL_JOYSTICK_TYPE_DANCE_PAD: case SDL_JOYSTICK_TYPE_THROTTLE: case SDL_JOYSTICK_TYPE_ARCADE_PAD: return 0;
++	default: return 1;
++	}
++}
++static void pad_key(SDL_JoystickID id, char key[72]) {   /* name#n: the n-th connected of that name, in SDL's order */
++	int n = 0; SDL_JoystickID *ids = SDL_GetGamepads(&n); const char *me = SDL_GetGamepadNameForID(id); int k = 0;
++	for (int i = 0; i < n; i++) { const char *nm = SDL_GetGamepadNameForID(ids[i]); if (nm && me && !strcmp(nm, me)) { k++; if (ids[i] == id) break; } }
++	SDL_free(ids); snprintf(key, 72, "%s#%d", me ? me : "?", k ? k : 1);
++}
++static SDL_JoystickID pad_pick(void) {   /* the controller to play with now (0: none); also refreshes the menu's list */
++	int n = 0; SDL_JoystickID *ids = SDL_GetGamepads(&n); char want[72]; settings_str("pad_choice", "", want, sizeof want);
++	SDL_JoystickID got = 0; char keys[PADS][72];
++	if (n > PADS) n = PADS;
++	for (int i = 0; i < n; i++) pad_key(ids[i], keys[i]);
++	if (*want) for (int i = 0; i < n && !got; i++) if (!strcmp(keys[i], want)) got = ids[i];
++	if (*want && !got) for (int i = 0; i < n && !got; i++) { const char *nm = SDL_GetGamepadNameForID(ids[i]); if (nm && !strcmp(nm, want)) got = ids[i]; }   /* (2.1's first builds kept the name only) */
++	if (!got && pad_auto) for (int i = 0; i < n && !got; i++) if (ids[i] == pad_auto) got = ids[i];
++	for (int i = 0; i < n && !got; i++) if (pad_kind_ok(ids[i])) got = ids[i];
++	pthread_mutex_lock(&pad_lock);
++	PadInfo old[PADS]; const int on = pad_count; memcpy(old, pad_info, sizeof old);
++	for (int i = 0; i < n; i++) {
++		PadInfo *p = &pad_info[i]; const char *nm = SDL_GetGamepadNameForID(ids[i]);
++		snprintf(p->name, 64, "%s", nm ? nm : "?"); memcpy(p->key, keys[i], 72); p->kind = !pad_kind_ok(ids[i]); p->active = ids[i] == got; p->pressed = 0;
++		for (int j = 0; j < on; j++) if (!strcmp(old[j].key, p->key)) p->pressed = old[j].pressed;
++	}
++	pad_count = n;
++	pthread_mutex_unlock(&pad_lock);
++	SDL_free(ids);
++	return got;
++}
++static void pad_pressed(SDL_JoystickID id) {   /* (the loop) a button on any controller: the menu lights it */
++	char key[72]; pad_key(id, key);
++	pthread_mutex_lock(&pad_lock);
++	for (int i = 0; i < pad_count; i++) if (!strcmp(pad_info[i].key, key)) pad_info[i].pressed = SDL_GetTicks();
++	pthread_mutex_unlock(&pad_lock);
 +}
  static void screen_finger(const SDL_Event *e) {
  	if (!touch_any() && e->tfinger.touchID != SCRIPT_TOUCH_ID && SDL_GetTouchDeviceType(e->tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) return;
  	int w = 0, h = 0; SDL_GetWindowSize(win, &w, &h);
-@@ -511,7 +670,7 @@ static void screen_finger(const SDL_Event *e) {
+@@ -511,7 +753,7 @@ static void screen_finger(const SDL_Event *e) {
  	int tx, ty;
  	if (k < 0) {   /* a new finger (a motion of one that landed on the bars is ignored) */
  		if (e->type != SDL_EVENT_FINGER_DOWN || free_k < 0 || !mouse_to_touch(mx, my, 0, &tx, &ty)) return;
@@ -5250,7 +5780,7 @@ index 24f7e93..52764ad 100644
  	} else if (!mouse_to_touch(mx, my, 1, &tx, &ty)) return;
  	st_x[k] = tx; st_y[k] = st_port[k] ? clampi(ty, REAR_Y0, REAR_Y1) : ty;
  	st_down[k] = 1;
-@@ -523,31 +682,222 @@ static SDL_GPUDevice *gpu;
+@@ -523,31 +765,222 @@ static SDL_GPUDevice *gpu;
  void *window_gpu_device(void) { return gpu; }   /* for a future gfx_gpu.c */
  void *window_handle(void) { return win; }
  
@@ -5476,7 +6006,7 @@ index 24f7e93..52764ad 100644
  	SDL_AudioStream *s = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, 0, 0);
  	if (!s) return 0;
  	SDL_ResumeAudioStreamDevice(s);
-@@ -557,15 +907,15 @@ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
+@@ -557,15 +990,15 @@ int audio_open(uint32_t freq, uint32_t channels, uint32_t samples) {
  /* the port was released (sceAudioOutReleasePort): what it still held is dropped, and its stream waits for the next open */
  void audio_close(int dev) {
  	if (dev < 1 || dev > nstreams) return;
@@ -5495,7 +6025,7 @@ index 24f7e93..52764ad 100644
  	return q > 0 ? q : 0;
  }
  /* ---- automatic A/V sync: the audio held back so that sound and picture of one moment of game time come
-@@ -593,12 +943,15 @@ static int av_auto_delay(int port) {
+@@ -593,12 +1026,15 @@ static int av_auto_delay(int port) {
  void audio_output(int dev, const void *buf, uint32_t bytes) {
  	if (dev < 1 || dev > nstreams || sfree[dev - 1]) return;
  	SDL_AudioStream *s = streams[dev - 1];
@@ -5512,7 +6042,7 @@ index 24f7e93..52764ad 100644
  		/* and the game's audio thread waits the pause out with the rest of the game. Returned to at once, it ran its
  		 * sound system flat out for as long as the menu stayed open -- every voice and stream played on to its end
  		 * unheard (Killzone: three times real time over a session with menu visits; after them its streamed ambience
-@@ -612,13 +965,13 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
+@@ -612,13 +1048,13 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
  	 * one arrives was about to run (or just ran) dry -- the best this path can tell about an
  	 * underrun without deeper SDL hooks, counted cumulatively across the run */
  	static uint32_t underruns;
@@ -5528,7 +6058,7 @@ index 24f7e93..52764ad 100644
  	/* the audio delay: av_auto_delay's measured A/V sync (plus settings.ini's "audio_sync_trim_ms" fine-tune),
  	 * that much audio held in the port's queue beyond the pacing depth, so everything the game hands over
  	 * reaches the speakers that much later while the game's own timing (the buffers it has handed over)
-@@ -628,21 +981,44 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
+@@ -628,21 +1064,44 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
  	 * lips it was set to hide was NGS reporting a stereo voice's samples at half the hardware's count --
  	 * ngs.c h_voice_state -- and a fixed number went stale with every fix.) */
  	int extra = 0;
@@ -5580,7 +6110,7 @@ index 24f7e93..52764ad 100644
  		metrics_set_audio(ms, (uint32_t)nstreams, underruns);
  	}
  	/* pacing: the call returns once at most `depth` buffers wait behind the one playing -- the Vita's
-@@ -652,9 +1028,50 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
+@@ -652,9 +1111,50 @@ void audio_output(int dev, const void *buf, uint32_t bytes) {
  	 * a slow machine crackles. The pacing sleep gives the guest thread's run slot up (RECOMP_SCHED). */
  	static int depth = -1;
  	if (depth < 0) { depth = getenv("RECOMP_AUDIO_QUEUE") ? atoi(getenv("RECOMP_AUDIO_QUEUE")) : settings_int("audio_buffers", 1); if (depth < 1) depth = 1; if (depth > 4) depth = 4; }
@@ -5633,7 +6163,7 @@ index 24f7e93..52764ad 100644
  		if (b) sched_block_end();
  	}
  }
-@@ -669,13 +1086,14 @@ extern void gfx_gpu_frame_gen_vectors(int on);
+@@ -669,13 +1169,14 @@ extern void gfx_gpu_frame_gen_vectors(int on);
  /* mv, mw x mh: the game's motion for src when it is fresh (the renderer's motion pass, window_frame_vectors), or 0 */
  static SDL_GPUTexture *frame_gen(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src, uint32_t w, uint32_t h, uint32_t levels, int fresh, SDL_GPUTexture *mv, uint32_t mw, uint32_t mh) {
  	static int on, since, gaps[8], ngap, phase, n = 1;
@@ -5649,7 +6179,7 @@ index 24f7e93..52764ad 100644
  		gaps[ngap++ % 8] = since; since = 0;
  		int k = ngap < 8 ? ngap : 8, s[8];
  		memcpy(s, gaps, sizeof s);
-@@ -688,8 +1106,8 @@ static SDL_GPUTexture *frame_gen(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src,
+@@ -688,8 +1189,8 @@ static SDL_GPUTexture *frame_gen(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *src,
  	fg_late = n >= 2 ? n - 1 : 0;
  	if (now_us() - t_log > 1000000) {   /* each second: the frames shown, for the fps counters (metrics.c), and RECOMP_FRAME_GEN_LOG=1's cadence */
  		metrics_set_frame_gen(made ? frames + made : 0);
@@ -5660,7 +6190,7 @@ index 24f7e93..52764ad 100644
  	}
  	if (n < 2 || phase >= n - 1) return src;
  	SDL_GPUTexture *g = fg_make(gpu, cmd, (float)(phase + 1) / (float)n);
-@@ -943,7 +1361,8 @@ void window_input(uint32_t *b, uint8_t s[4]) {
+@@ -943,7 +1444,8 @@ void window_input(uint32_t *b, uint8_t s[4]) {
  	if (cur_mode && !touchpad_active()) s[0] = s[1] = s[2] = s[3] = 128;
  	if (gesture_wanted()) s[2] = s[3] = 128;   /* a gesture window: the right stick flicks a swipe (window_touch_gesture_hint) */
  	if (twist_wanted() && !kbm_on) s[0] = s[1] = s[2] = s[3] = 128;   /* a twist: the sticks are its fingers (window_touch_twist_hint) */
@@ -5670,7 +6200,7 @@ index 24f7e93..52764ad 100644
  }
  /* a PS TV's pad (display.c: the "2" reads of port 1): the handheld's L and R are its L1 and R1, as a PS TV gives them to a
   * game that never asks; the other shoulder pair is its L2 and R2, and the stick clicks are there */
-@@ -984,7 +1403,12 @@ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
+@@ -984,9 +1486,14 @@ static void pad_main(SDL_Gamepad *pad, int k, int dn) {
  }
  static void pad_second(SDL_Gamepad *pad, int k, int dn) {
  	if (display_pstv_active()) { const uint32_t bit = k ? PAD_R2 : PAD_L2; if (dn) buttons |= bit; else buttons &= ~bit; return; }
@@ -5682,9 +6212,22 @@ index 24f7e93..52764ad 100644
 +		rb_held = dn;
 +	} else if (k) rb_held = dn; else lb_held = dn;
  	int m = rb_held ? 2 : lb_held ? 1 : 0;
- 	if (m != cur_mode) { cur_cross = cur_trig[0] = cur_trig[1] = 0; cur2_on = 0; cur_used_l = cur_used_r = 0; }   /* a cursor touch (and the split) ends with its mode */
+-	if (m != cur_mode) { cur_cross = cur_trig[0] = cur_trig[1] = 0; cur2_on = 0; cur_used_l = cur_used_r = 0; }   /* a cursor touch (and the split) ends with its mode */
++	if (m != cur_mode) { cur_front = 0; cur_cross = cur_trig[0] = cur_trig[1] = 0; cur2_on = 0; cur_used_l = cur_used_r = 0; }   /* a cursor touch (and the split) ends with its mode */
  	if (m && !cur_mode && pad && pad_input_down(pad, pbind.in[PBA_CROSS])) { cur_cross = 1; buttons &= ~CROSS; }   /* Cross already held: it's the touch now, not Cross */
-@@ -1106,7 +1530,8 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 	if (m && !cur_mode) for (int j = 0; j < 2; j++) if (j ? rtrig_on : ltrig_on) { cur_trig[j] = trig_touch[j] = 1; buttons &= ~(j ? RTRIG : LTRIG); }   /* L or R already held: the touch too */
+ 	cur_mode = m;
+@@ -1013,6 +1520,9 @@ static void pad_input(SDL_Gamepad *pad, int in, int dn) {
+ 		cur_cross = dn && cur_mode;            /* Cross is the touch while the cursor's pair is held */
+ 		cur_down = cur_mode && (cur_cross || cur_trig[0] || cur_trig[1]);
+ 		if (!dn) buttons &= ~CROSS;            /* (a Cross pressed before the pair, let go after) */
++	} else if (a == PBA_CIRCLE && window_lbp_pc() && (cur_mode == 2 || cur_front)) {
++		cur_front = dn && cur_mode == 2;       /* (a computer: L2's cursor up, Circle touches the front panel where it is) */
++		if (!dn) buttons &= ~CIRCLE;
+ 	} else {
+ 		if (a == PBA_R3 && dn) motion_recenter();   /* R3 (the Vita has no stick clicks): the gyro's heading becomes straight ahead */
+ 		if (dn) buttons |= pad_action_bit(a); else buttons &= ~pad_action_bit(a);
+@@ -1106,7 +1616,8 @@ void window_run(void *(*fn)(void *), void *arg) {
  	/* the overlay's own settings (its Display page), read once here the same way render_scale_init
  	 * (gfx_gpu.c) reads "render_scale": the environment doesn't override these two, there being no
  	 * scripted test that cares what the window looks like */
@@ -5694,25 +6237,78 @@ index 24f7e93..52764ad 100644
  	  aspect_mode = !strcmp(b, "stretch") ? ASPECT_STRETCH : !strcmp(b, "fill") ? ASPECT_FILL : ASPECT_FIT; }   /* window_set_aspect also saves: read it in directly instead, nothing changed yet */
  	if (settings_int("fullscreen", 0)) SDL_SetWindowFullscreen(win, true);
  	if (gpu) overlay_init(gpu, win, SDL_GetGPUSwapchainTextureFormat(gpu, win));
-@@ -1120,7 +1545,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1120,8 +1631,48 @@ void window_run(void *(*fn)(void *), void *arg) {
  	pthread_create(&t, &at, game_main, &g);
  	for (;;) {
  		SDL_Event e;
 -		finger_script();
 +		finger_script(); input_script();
++		if (__atomic_exchange_n(&pad_repick, 0, __ATOMIC_RELAXED)) {   /* (a controller came or went, or the menu chose another) */
++			const SDL_JoystickID want = pad_pick();
++			if (pad && SDL_GetGamepadID(pad) != want) {   /* (the old one stays open: a press on it is still seen) */
++				pad = 0; pad_current[0] = 0; __atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost(); gamepad_touch_release(); buttons = 0;
++				for (int i = 0; i < 4; i++) { sticks[i] = 128; pad_raw[i] = 0; }
++			}
++			if (!pad && want && (pad = SDL_GetGamepadFromID(want)) != 0) {
++				snprintf(pad_current, sizeof pad_current, "%s", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "?");
++				__atomic_store_n(&pad_connected, 1, __ATOMIC_RELAXED);
++				/* a DS4/DualSense's gyroscope and accelerometer stream only once asked for (SDL's HIDAPI driver) */
++				int g = SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true);
++				int a = SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
++				pad_gyro = g && a;
++				char key[72]; pad_key(want, key);
++				fprintf(stderr, "gamepad: %s%s%s (%s, %d connected)\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "?", SDL_GetNumGamepadTouchpads(pad) > 0 ? ", touchpad" : "", pad_gyro ? ", gyro" : "", key, window_pads_connected());
++				pad_resync(pad);
++			}
++		}
  		while (SDL_PollEvent(&e)) {
++			{	/* only the chosen controller's input (pad_pick): another one's -- a guitar's whammy bar -- never reaches the game */
++				SDL_JoystickID w = 0;
++				switch (e.type) {
++				case SDL_EVENT_GAMEPAD_AXIS_MOTION: w = e.gaxis.which; break;
++				case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: w = e.gbutton.which; break;
++				case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN: case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION: case SDL_EVENT_GAMEPAD_TOUCHPAD_UP: w = e.gtouchpad.which; break;
++				case SDL_EVENT_GAMEPAD_SENSOR_UPDATE: w = e.gsensor.which; break;
++				default: break;
++				}
++				if (w && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) pad_pressed(w);
++				{ static int lp = -1; if (lp < 0) lp = getenv("RECOMP_LOG_PAD") != NULL; if (lp && w) fprintf(stderr, "pad: event %#x from %u (playing: %u)\n", e.type, (unsigned)w, pad ? (unsigned)SDL_GetGamepadID(pad) : 0u); }
++				if (w && (!pad || SDL_GetGamepadID(pad) != w)) {
++					/* automatic: a button on another controller makes it the one (not a stick or a whammy bar: a guitar
++					 * lying on the desk mustn't take over) -- the press itself is dropped */
++					char want[72]; settings_str("pad_choice", "", want, sizeof want);
++					if (!*want && e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button != SDL_GAMEPAD_BUTTON_GUIDE && pad_auto != w && pad_kind_ok(w)) {
++						pad_auto = w; __atomic_store_n(&pad_repick, 1, __ATOMIC_RELAXED);
++						fprintf(stderr, "gamepad: a button on another controller: it plays now\n");
++					}
++					continue;
++				}
++			}
  			/* _exit, not SDL_Quit()+exit(): the game thread is still running and may be mid-call
  			 * into SDL (audio_output, window_present) or guest code; tearing down SDL subsystems
-@@ -1144,7 +1569,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 			 * out from under it raced into a SIGSEGV at a null host function pointer. The OS
+@@ -1144,7 +1695,19 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) { pad_back = 0; pad_combo_latch = 0; }
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) pad_start = 1;
  			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_START) { pad_start = 0; pad_combo_latch = 0; }
 -			if (pad_back && pad_start && !pad_combo_latch) { pad_combo_latch = 1; overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
 +			if (pad_back && pad_start && !pad_combo_latch) { pad_combo_latch = 1; overlay_toggle(); if (window_thor() && !overlay_is_open()) { buttons &= ~(SELECT | START); continue; }   /* (the lower screen's: the game sees neither) */ if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
++			/* (a controller coming or going: handled with the menu open too, so its list is right) */
++			if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) __atomic_store_n(&pad_repick, 1, __ATOMIC_RELAXED);
++			if (e.type == SDL_EVENT_GAMEPAD_ADDED) {   /* every controller is opened (its presses are seen); pad_pick chooses */
++				int have = 0; for (int i = 0; i < PADS; i++) if (pads[i] && SDL_GetGamepadID(pads[i]) == e.gdevice.which) have = 1;
++				for (int i = 0; i < PADS && !have; i++) if (!pads[i]) { pads[i] = SDL_OpenGamepad(e.gdevice.which); have = 1; }
++				if (window_lbp_pc() && SDL_GetTicks() > 3000 && !pad) { extern void lbp_toast_hint(int pad); lbp_toast_hint(1); }   /* (LittleBigPlanet on a computer: plugged in while playing, a badge says the PS / Xbox button opens its menu; one there at the start has the start's badge) */
++			}
++			if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
++				if (pad && SDL_GetGamepadID(pad) == e.gdevice.which) { pad = 0; pad_current[0] = 0; __atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost(); gamepad_touch_release(); buttons = 0; for (int i = 0; i < 4; i++) { sticks[i] = 128; pad_raw[i] = 0; } }
++				for (int i = 0; i < PADS; i++) if (pads[i] && SDL_GetGamepadID(pads[i]) == e.gdevice.which) { SDL_CloseGamepad(pads[i]); pads[i] = 0; }
++				if (pad_auto == e.gdevice.which) pad_auto = 0;
++			}
  			/* exclusive while open: the menu gets every key/mouse/gamepad event instead of the game
  			 * (which is paused anyway -- display.c) */
  			if (overlay_is_open()) { overlay_process_event(&e); continue; }
-@@ -1181,10 +1606,16 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1181,10 +1744,16 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F9) {   /* a VERIFY build's hand-held count window (verify.c sets window_f9) */
  				if (window_f9) window_f9(); else fprintf(stderr, "F9: count windows need the verify build (vitarecomp build <title> verify)\n");
  			}
@@ -5729,13 +6325,19 @@ index 24f7e93..52764ad 100644
  			if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_KEY_UP) {   /* the bound keys (kb_binds) */
  				int i = kb_find(e.key.key), dn = e.type == SDL_EVENT_KEY_DOWN;
  				if (i >= 0) {
-@@ -1200,16 +1631,24 @@ void window_run(void *(*fn)(void *), void *arg) {
- 				int a = SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
- 				pad_gyro = g && a;
- 				fprintf(stderr, "gamepad: %s%s%s\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "?", SDL_GetNumGamepadTouchpads(pad) > 0 ? ", touchpad" : "", pad_gyro ? ", gyro" : "");
-+				if (window_lbp_pc() && SDL_GetTicks() > 3000) { extern void lbp_toast_hint(int pad); lbp_toast_hint(1); }   /* (LittleBigPlanet on a computer: plugged in while playing, a badge says the PS / Xbox button opens its menu; one there at the start has the start's badge) */
+@@ -1193,23 +1762,21 @@ void window_run(void *(*fn)(void *), void *arg) {
+ 					if (dn) { kbm_used(); kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the key %s", SDL_GetKeyName(e.key.key)); }
+ 				}
  			}
- 			if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = 0; __atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost(); gamepad_touch_release(); buttons = 0; for (int i = 0; i < 4; i++) { sticks[i] = 128; pad_raw[i] = 0; } }
+-			if (e.type == SDL_EVENT_GAMEPAD_ADDED && !pad && (pad = SDL_OpenGamepad(e.gdevice.which)) != 0) {
+-				__atomic_store_n(&pad_connected, 1, __ATOMIC_RELAXED);
+-				/* a DS4/DualSense's gyroscope and accelerometer stream only once asked for (SDL's HIDAPI driver) */
+-				int g = SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true);
+-				int a = SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
+-				pad_gyro = g && a;
+-				fprintf(stderr, "gamepad: %s%s%s\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "?", SDL_GetNumGamepadTouchpads(pad) > 0 ? ", touchpad" : "", pad_gyro ? ", gyro" : "");
+-			}
+-			if (e.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = 0; __atomic_store_n(&pad_connected, 0, __ATOMIC_RELAXED); pad_gyro = 0; motion_lost(); gamepad_touch_release(); buttons = 0; for (int i = 0; i < 4; i++) { sticks[i] = 128; pad_raw[i] = 0; } }
  			if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
 -				if (e.gsensor.sensor == SDL_SENSOR_ACCEL) motion_feed_accel(e.gsensor.data, e.gsensor.sensor_timestamp);
 +				if (thor_gyro) ;   /* (one at a time) */
@@ -5755,7 +6357,7 @@ index 24f7e93..52764ad 100644
  			if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
  				/* a trigger is pressed past ~37%, released under ~24% (no chatter at the edge) */
  				const int k = e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, was = ptrig[k];
-@@ -1233,7 +1672,7 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1233,7 +1800,7 @@ void window_run(void *(*fn)(void *), void *arg) {
  			/* the mouse moved for real over the picture while the pad had the input (auto mode): back to keyboard +
  			 * mouse, so the capture returns at once -- it used to wait for a key, the pointer loose and stopping at
  			 * the window's edges after any touch of the pad (Alt still frees it; a nudge under a few points doesn't count) */
@@ -5764,7 +6366,7 @@ index 24f7e93..52764ad 100644
  			    fabsf(e.motion.xrel) + fabsf(e.motion.yrel) > 3.0f && !(SDL_GetModState() & SDL_KMOD_ALT)) { kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the mouse, not captured"); }
  			if (rel_on && (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)) {   /* captured: the look, and R / L */
  				if (e.type == SDL_EVENT_MOUSE_MOTION && now_us() - rel_since_us < 60000) continue;
-@@ -1273,6 +1712,10 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1273,6 +1840,10 @@ void window_run(void *(*fn)(void *), void *arg) {
  				continue;
  			}
  			int tx, ty;
@@ -5775,7 +6377,7 @@ index 24f7e93..52764ad 100644
  			if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && mouse_to_touch(e.button.x, e.button.y, 0, &tx, &ty)) { touch_x = tx; touch_y = ty; touch_down = 1; hold_down(&hold_mouse[0]); }   /* (a click on the bars touches nothing) */
  			if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT && hold_release(&hold_mouse[0])) touch_down = 0;
  			if (e.type == SDL_EVENT_MOUSE_MOTION && touch_down && mouse_to_touch(e.motion.x, e.motion.y, 1, &tx, &ty)) { touch_x = tx; touch_y = ty; }
-@@ -1293,9 +1736,9 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1293,9 +1864,9 @@ void window_run(void *(*fn)(void *), void *arg) {
  			if (on && pstv) { kbm_used(); on = 0; }
  			static int said;
  			if (on != kbm_on) { extern uint64_t display_frames(void); fprintf(stderr, "    input: %s (%s%s, frame %llu)\n", on ? "keyboard and mouse" : "the controller", strcmp(mode, "auto") ? "Play with: " : "", strcmp(mode, "auto") ? mode : kbm_why[0] ? kbm_why : "start", (unsigned long long)display_frames()); }
@@ -5787,7 +6389,7 @@ index 24f7e93..52764ad 100644
  			/* SDL's own state, not just ours: the system can drop the capture behind our back (a focus change as
  			 * the window opens, say) and rel_on then claimed a capture that wasn't there -- the pointer showed,
  			 * left the window and stopped tracking at its edge. Re-applied whenever the two disagree. */
-@@ -1345,14 +1788,93 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1345,14 +1916,93 @@ void window_run(void *(*fn)(void *), void *arg) {
  				/* keyboard + mouse, or a pad without a gyro: the virtual pad; a pad with one in hand: its gyro. A change
  				 * mid-section glides (motion.c) and the virtual tilt carries on from the angle the game was reading. */
  				float roll;
@@ -5886,7 +6488,7 @@ index 24f7e93..52764ad 100644
  			}
  			if (on && !overlay_is_open()) {
  				int x = kb_binds[KB_MOVE_RIGHT].held - kb_binds[KB_MOVE_LEFT].held, y = kb_binds[KB_MOVE_DOWN].held - kb_binds[KB_MOVE_UP].held;
-@@ -1424,10 +1946,11 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1424,10 +2074,11 @@ void window_run(void *(*fn)(void *), void *arg) {
  			} else twist_pad = 0;
  			twist_down = twist_pad || twist_drag;
  			static int was, shown;   /* the prompt, the first few valves of a session */
@@ -5899,7 +6501,7 @@ index 24f7e93..52764ad 100644
  		{	/* "Compiling shaders": the game waiting on shader or pipeline builds -- one wait past 300 ms, or over 150 ms of the
  			 * last half second in waits (a level's first load: hundreds of ~50 ms ones) -- or a big batch building in the
  			 * background for over a second: a badge instead of an unexplained freeze or pop-in */
-@@ -1628,19 +2151,33 @@ void window_run(void *(*fn)(void *), void *arg) {
+@@ -1628,19 +2279,33 @@ void window_run(void *(*fn)(void *), void *arg) {
  			overlay_frame(cmd, swap, ww, wh, dt);
  			/* the gamepad-touch markers: the bumper cursor, the touchpad's fingers, a right-button rear
  			 * touch; the rear panel's rows outlined while rear touch is in play */
@@ -5907,13 +6509,15 @@ index 24f7e93..52764ad 100644
 +			OverlayMark mk[TP_FINGERS + ST_FINGERS + 6 + EXT_FINGERS + ST_FINGERS]; int nm = 0; memset(mk, 0, sizeof mk); float rear[4] = {0, 0, 0, 0};
  			if (flick_down) { touch_to_point(flick_x, flick_y, &mk[nm].x, &mk[nm].y); mk[nm].rear = 0; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
  			if (twist_down) for (int i = 0; i < 2; i++) { touch_to_point(twist_x[i], twist_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = 0; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
- 			if (cur_mode) { touch_to_point(cur_x[cur_mode - 1], cur_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2; mk[nm].pressed = cur_down; mk[nm].cursor = 1; nm++; }
+-			if (cur_mode) { touch_to_point(cur_x[cur_mode - 1], cur_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2; mk[nm].pressed = cur_down; mk[nm].cursor = 1; nm++; }
++			if (cur_mode) { touch_to_point(cur_x[cur_mode - 1], cur_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2 && !cur_front; mk[nm].pressed = cur_down || cur_front; mk[nm].cursor = 1; nm++; }
  			if (cur_mode && cur2_on) { touch_to_point(cur2_x[cur_mode - 1], cur2_y[cur_mode - 1], &mk[nm].x, &mk[nm].y); mk[nm].rear = cur_mode == 2; mk[nm].pressed = cur_down; mk[nm].cursor = 1; nm++; }
  			for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i]) { touch_to_point(tp_x[i], tp_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = tp_port[i]; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
 -			for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i]) { touch_to_point(st_x[i], st_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = 1; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }   /* (a rear touch from the screen: the finger isn't where it lands) */
 +			if (!window_thor()) for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i]) { touch_to_point(st_x[i], st_y[i], &mk[nm].x, &mk[nm].y); mk[nm].rear = 1; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }   /* (a rear touch from the screen: the finger isn't where it lands) */
  			if (mt) { touch_to_point(mtx, mouse_rear_down ? clampi(mty, REAR_Y0, REAR_Y1) : mty, &mk[nm].x, &mk[nm].y); mk[nm].rear = mouse_rear_down; mk[nm].pressed = touch_down || mouse_rear_down; mk[nm].cursor = 1; nm++; }
  			else if (mouse_rear_down) { touch_to_point(mouse_rear_x, mouse_rear_y, &mk[nm].x, &mk[nm].y); mk[nm].rear = 1; mk[nm].pressed = 1; mk[nm].cursor = 0; nm++; }
+-			int rear_in_play = cur_mode == 2 || rb_held || mouse_rear_down;
 +			if (window_thor()) {   /* the Thor: where a touch behind lands on the picture -- from the pad below, or a finger on this screen with L2 held -- as a soft white halo. Off since v1.6 (the testers found it in the way, and the pad lights up under the finger
 +				                    * already); settings thor_rear_halo = 1 brings it back */
 +				enum { HN = EXT_FINGERS + ST_FINGERS };
@@ -5927,7 +6531,7 @@ index 24f7e93..52764ad 100644
 +					if (ha[i] > 0) { mk[nm].x = hx[i]; mk[nm].y = hy[i]; mk[nm].rear = 1; mk[nm].soft = ha[i]; nm++; }
 +				}
 +			}
- 			int rear_in_play = cur_mode == 2 || rb_held || mouse_rear_down;
++			int rear_in_play = (cur_mode == 2 || rb_held || mouse_rear_down) && !rear_full();
  			for (int i = 0; i < TP_FINGERS; i++) rear_in_play |= tp_down[i] && tp_port[i];
  			for (int i = 0; i < ST_FINGERS; i++) rear_in_play |= st_down[i] && st_port[i];
 -			if (rear_in_play) { float x0, y0, x1, y1; touch_to_point(0, REAR_Y0, &x0, &y0); touch_to_point(1920, REAR_Y1 + 1, &x1, &y1); rear[0] = x0; rear[1] = y0; rear[2] = x1 - x0; rear[3] = y1 - y0; }

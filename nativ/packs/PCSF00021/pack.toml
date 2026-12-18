@@ -9,7 +9,9 @@ SPLIT = "64"
 MODULES = "libc libgxm_es4 libgpu_es4 libfios2 libscemp4"
 # RECOMP_DRM_OWNED_ONLY=1: sceAppUtilDrmOpen fails for add-ons that are not installed. Told every add-on was owned, the
 # game went to open 95 LBPDLC packs' .edat files at boot (runtime/core/apputil.c).
-RUN_ENV = "RECOMP_DRM_OWNED_ONLY=1 RECOMP_LBP_MENU=1"
+# (the same as the Thor's (host.sh) and Windows' (winhost.sh): without RECOMP_GAME_OPTIONS=online and its neighbours the Mac
+# build had no online at all, 2.0 to 2.0.1 -- found 2026-12-17 running a Mac and a PC copy side by side)
+RUN_ENV = "RECOMP_DRM_OWNED_ONLY=1 RECOMP_LBP_MENU=1 RECOMP_GAME_OPTIONS=online RECOMP_NET_SERVERS=lbpvita.online.scee.com,lbpvita-beta.online.scee.com RECOMP_NP_ENTITLEMENTS=LBPVNETPASSK0001 RECOMP_ONLINE_DHT_DEFAULT=0 RECOMP_GAME_LANGUAGES=english_us,french,german,italian,spanish,portuguese_pt,dutch,russian,polish,swedish,danish,norwegian,finnish"
 
 # EP9000-PCSF00021_00-LITTLEBIGPLANETV, the game as installed (1.00): boots, plays its intro film and the opening level (2026-12-10)
 [versions."1.00"]

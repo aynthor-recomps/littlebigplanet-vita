@@ -22,6 +22,8 @@
 
 - [Baixar](#baixar)
 - [Como instalar](#como-instalar)
+- [Jogar online](#jogar-online): mesmo Wi-Fi ou pela internet, passo a passo
+- [Novidades da 2.1](#novidades-da-21)
 - [Novidades da 2.0.1](#novidades-da-201)
 - [Novidades da 2.0: jogar no PC com Windows](#novidades-da-20-jogar-no-pc-com-windows)
 - [Novidades da 1.9](#novidades-da-19)
@@ -171,6 +173,141 @@ O jogo fica na pasta **LittleBigPlanet**, ao lado dos seus arquivos. Converter d
 > [!WARNING]
 > O jogo convertido tem código da sua cópia: não o compartilhe.
 
+## Jogar online
+
+Jogue junto com um amigo, **na mesma casa** ou **longe**. Thor com Thor, Thor com PC com Windows, ou PC com PC: qualquer mistura funciona. Não precisa de conta nem de login.
+
+**Resumindo:** os dois abrem o jogo → os dois vão ao planeta **Comunidade** → um toca em **Dive In!** → o outro toca em **Allow join**. Se vocês estão longe, antes liguem **Jogar pela internet** nos dois, com o mesmo **Código da sala**.
+
+Toque numa parte abaixo para abrir.
+
+<a id="online-1"></a>
+<details>
+<summary><b>1. Antes de jogar</b></summary>
+
+<br>
+
+Os dois jogadores precisam de:
+
+- ✅ **O jogo aberto ao mesmo tempo.** Não dá para entrar no jogo de quem está com ele fechado.
+- ✅ **A versão mais nova** deste port, nos dois.
+- ✅ **Pelo menos uma fase na Comunidade.** O Dive In procura lá. Faça uma na sua lua e publique, ou importe o `.zip` de um amigo (configurações → **Comunidade**).
+- ✅ **Nomes diferentes** (configurações → **Online** → **Seu nome**).
+
+**Onde ficam as configurações de Online**
+
+- 📱 **Thor:** na tela de baixo, toque na **engrenagem** e depois em **Online**.
+- 🖥️ **PC:** aperte **F10** (ou **Esc**) e depois **Online**.
+
+O que você muda lá vale na hora. Só o **Seu nome** precisa reiniciar o jogo, e aparece um botão para isso.
+
+</details>
+
+<a id="online-2"></a>
+<details>
+<summary><b>2. Na mesma casa (mesmo Wi-Fi)</b></summary>
+
+<br>
+
+Não tem nada para configurar. Nem precisa de internet.
+
+1. Os dois aparelhos no **mesmo Wi-Fi** (um PC no cabo do mesmo roteador também vale).
+2. Os dois abrem o jogo e vão ao planeta **Comunidade**.
+3. Um toca em **Dive In!**
+4. O outro vê *"wishes to join you"* e toca em **Allow join**. Faça isso em até 10 segundos, senão o jogo recusa sozinho.
+5. Pronto: o Sackboy do seu amigo aparece do lado do seu, com o nome em cima.
+
+Os botões do jogo, como **Dive In!** e **Allow join**, aparecem no idioma do jogo; aqui estão em inglês.
+
+Está no PC? Na primeira vez, o Windows pode perguntar se o jogo pode usar a rede: clique em **Permitir**.
+
+</details>
+
+<a id="online-3"></a>
+<details>
+<summary><b>3. Longe (pela internet)</b></summary>
+
+<br>
+
+**Nos dois aparelhos**, nas configurações de **Online**:
+
+1. Ligue **Jogar pela internet**.
+2. Em **Código da sala**, digitem **a mesma palavra**. Combinem antes por mensagem. Use algo incomum, tipo `SACKFESTA7`: quem digitar a mesma palavra cai com vocês.
+
+**Depois, espere mais ou menos um minuto.** A primeira linha das configurações de Online diz o que está acontecendo:
+
+| Aparece | Quer dizer |
+|:--|:--|
+| *internet desligada* | O jogo pela internet está desligado |
+| *procurando jogadores na internet…* | Começando. Espere |
+| *aberto na internet* | Pronto. Esperando o seu amigo |
+| **Conectado a** *(nome do seu amigo)* | Vocês se acharam! |
+
+**Quando aparecer Conectado ao seu amigo**, os dois vão ao planeta **Comunidade** e um toca em **Dive In!**, igual à parte 2.
+
+**Nada depois de 2 minutos?** Vá para a parte 4.
+
+</details>
+
+<a id="online-4"></a>
+<details>
+<summary><b>4. Não se acham? Usem os endereços</b></summary>
+
+<br>
+
+Às vezes os dois jogos não conseguem se achar sozinhos. Aí você diz ao jogo onde o seu amigo está:
+
+1. O seu amigo abre **Online → Endereço e roteador** (Thor) ou só **Online** (PC) e te manda o que aparece em **Seu endereço**. É algo assim: `203.0.113.7:36581`. No PC tem um botão **Copiar**.
+2. Você digita em **Endereço de um amigo**. No Thor abre um teclado de números; no PC, digite e aperte Enter.
+3. Alguns segundos depois deve aparecer **Conectado a** seu amigo.
+
+Para ter mais chance, **os dois** digitam o endereço do outro.
+
+> [!NOTE]
+> O endereço pode mudar quando o roteador reinicia. Se um antigo parar de funcionar, peça de novo.
+
+</details>
+
+<a id="online-5"></a>
+<details>
+<summary><b>5. Ainda não funciona? Confira</b></summary>
+
+<br>
+
+| Problema | Tente isto |
+|:--|:--|
+| O Dive In fica procurando para sempre | Os dois no planeta **Comunidade** ao mesmo tempo, e pelo menos uma fase na sua Comunidade |
+| O seu amigo nunca aparece | Mesmo **Código da sala** nos dois? Os dois jogos abertos **agora**? |
+| *"wishes to join you"* e depois nada | Toque em **Allow join** mais rápido (10 segundos) |
+| Mesma casa, mas não se veem | Os dois no **mesmo** Wi-Fi (não um na rede de convidados). Ou liguem **Jogar pela internet** nos dois |
+| Um de vocês está nos **dados móveis** (4G/5G) | A rede do celular muitas vezes bloqueia. Se der, jogue de um Wi-Fi de casa |
+| *o roteador não deixou* (ao lado de **Abrir a porta do roteador sozinho**) | O seu roteador não abre portas sozinho. Muitas vezes funciona mesmo assim. Se não, veja a [página técnica](docs/ONLINE.pt-BR.md#abrir-a-porta-você-mesmo) |
+| PC: ninguém nunca te acha | O Windows pode estar bloqueando o jogo. Procure no menu Iniciar por **Permitir um aplicativo pelo Firewall do Windows**, ache **LittleBigPlanet** e marque as duas caixas |
+
+**Ainda travado?** Mande os registros dos dois jogadores numa [nova issue](https://github.com/aynthor-recomps/littlebigplanet-vita/issues):
+- **Thor:** engrenagem → **Truques** → **Relatório de travamento** → **Salvar** (um `.zip` vai para Download).
+- **PC:** **F10** → **Truques** → **Relatório de travamento** → **Abrir**, e mande o arquivo `nativ.log`.
+
+</details>
+
+Como funciona por dentro, portas e privacidade: **[a página técnica](docs/ONLINE.pt-BR.md)**.
+
+## Novidades da 2.1
+
+> [!IMPORTANT]
+> **Thor:** instale por cima da 2.0, sem converter nada. **PC com Windows:** baixe o [conversor de Windows](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip) de novo e rode: ele atualiza o jogo e **mantém os seus saves**.
+
+- 🌐 **Online bem mais fácil** ([como jogar online](#jogar-online)):
+  - Ligar **Jogar pela internet** vale na hora, sem reiniciar.
+  - Mostra **com quem** você está conectado, pelo nome.
+  - **Seu endereço** e **Endereço de um amigo**, agora também no Thor (Online → **Endereço e roteador**), para quando vocês não se acham.
+  - **Abrir a porta do roteador sozinho**: o jogo pede ao roteador de casa para deixar os seus amigos entrarem (ligado por padrão).
+- 🎮 **Escolha o seu controle** (PC): aba Controles, um cartão por controle. Uma guitarra ou bateria não vira mais o jogador 1, e joga o controle em que você aperta um botão.
+- 👆 **Os dois toques no controle** (PC): segure **LT** e mire com um analógico em qualquer ponto da tela; aí **B** toca na frente e **A** atrás.
+- 🎨 **Um menu novo** (PC, **F10** ou **Esc**): feito à mão, de papelão e feltro, com um **guia de boas-vindas** na primeira vez (dá para abrir de novo pelo menu) e cinco **tamanhos de menu**.
+- 🏷️ **O `ntv_` antes do nome é opcional** (PC): desligue e use até 14 letras.
+- ✨ **PC:** menos coisas surgindo do nada (os efeitos são preparados enquanto o jogo carrega, como no Thor), e caixas de texto desenhadas de outro jeito no Windows para corrigir bordas serrilhadas vistas em algumas placas NVIDIA.
+
 ## Novidades da 2.0.1
 
 - 🛠️ **O conversor para Windows voltou a funcionar**: o da 2.0 parava no fim de toda montagem para PC (*sub-compilation of libzigc failed*). Baixe de novo e rode: ele continua de onde parou.
@@ -243,7 +380,7 @@ Testado nas primeiras fases até agora. A primeira visita a uma fase pode ter pa
 |:--|:--|
 | **WASD**, **Espaço** (✕), **R** (agarrar), **Q** (L), **Enter** (Start), setas (direcional) | Como no Vita. Troque qualquer tecla no menu: Geral → Configurações avançadas |
 | Um controle | Como no Vita. **LB / RB** = L / R |
-| **Botão esquerdo do mouse** | A tela de toque do Vita |
+| **Botão esquerdo do mouse**, ou **LT** + um analógico + **B** | A tela de toque do Vita |
 | **Botão direito do mouse**, ou **Ctrl** + clique, ou **LT** + um analógico + **A** | O painel traseiro |
 | **Shift** + **WASD**, ou **RT** + um analógico, ou um controle com sensor | O sensor de movimento do Vita |
 | **Shift + Ctrl**, ou **LT + RT** | Chacoalhar o Vita |

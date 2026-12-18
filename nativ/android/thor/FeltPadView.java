@@ -75,20 +75,23 @@ public class FeltPadView extends View {
     private void loadLevels() { levels = Community.list(getContext()); if (levelsAt >= levels.size()) levelsAt = 0; }
     /* the Online tab: internet play as the game started with it (a change asks for a restart, as a language does), and what
      * the game says of its links (online_status.txt, rewritten every 5 s while it plays online: runtime/net/online/status.c) */
-    private int netStarted; private String idStarted = ""; private boolean showHow;
+    private int netStarted; private String idStarted = ""; private boolean showHow, onlineMore;   /* onlineMore: the Address and router page */
     private boolean netRead;
     private void netStart() {   /* what the game started with: read once the game's library is there (not when this view is made) */
         if (netRead) return;
         try { netStarted = ThorBridge.getInt("online_dht", 0); idStarted = idNow(); netRead = true; } catch (UnsatisfiedLinkError ignored) {}
     }
-    private boolean needRestart() { netStart(); return lang != started || ThorBridge.getInt("online_dht", 0) != netStarted || !idNow().equals(idStarted); }
+    private boolean needRestart() { netStart(); return lang != started || !idNow().equals(idStarted); }   /* (internet play, the port and a friend's address apply at once since 2.1) */
     private static String idNow() { String v; try { v = ThorBridge.getString("online_id", ""); } catch (UnsatisfiedLinkError e) { v = ""; } return v == null ? "" : v; }
     private String myName = "";   /* (online_status.txt's name=: the one the game plays under, ntv_ and all) */
+    private String netWho = "", netPub = "";   /* (online_status.txt's who= and public=) */
+    private int netUp, netDhtOn, netUpnp;
     private int[] onlineStatus() {   /* {linked, dht nodes}, or null when the game hasn't said lately */
         java.io.File f = new java.io.File(getContext().getFilesDir(), "online_status.txt"); int linked = 0, nodes = 0; long time = 0;
         try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f))) {
             for (String l; (l = r.readLine()) != null; ) { int eq = l.indexOf('='); if (eq < 0) continue; String key = l.substring(0, eq), v = l.substring(eq + 1).trim();
-                try { if (key.equals("linked")) linked = Integer.parseInt(v); else if (key.equals("dht_nodes")) nodes = Integer.parseInt(v); else if (key.equals("time")) time = Long.parseLong(v); else if (key.equals("name")) myName = v; } catch (NumberFormatException ignored) {} }
+                try { if (key.equals("linked")) linked = Integer.parseInt(v); else if (key.equals("dht_nodes")) nodes = Integer.parseInt(v); else if (key.equals("time")) time = Long.parseLong(v); else if (key.equals("name")) myName = v; else if (key.equals("who")) netWho = v; else if (key.equals("public")) netPub = v;
+                    else if (key.equals("up")) netUp = Integer.parseInt(v); else if (key.equals("dht_on")) netDhtOn = Integer.parseInt(v); else if (key.equals("upnp")) netUpnp = Integer.parseInt(v); } catch (NumberFormatException ignored) {} }
         } catch (java.io.IOException e) { return null; }
         return System.currentTimeMillis() / 1000 - time > 20 ? null : new int[] {linked, nodes};
     }
@@ -361,17 +364,33 @@ public class FeltPadView extends View {
                 row(c, 1 + i, l.name.isEmpty() ? "#" + l.id : l.name, (l.author.isEmpty() ? "" : String.format(tr(Lang.LEVEL_BY), l.author) + "  \u00b7  ") + when, tr(Lang.EXPORT), -1);
             }
             if (levels.size() > 4) row(c, 4, tr(Lang.MORE_LEVELS), (levelsAt / 3 + 1) + " / " + ((levels.size() + 2) / 3), "\u203a", -1);
-        } else if (page == 0 && tab == 3) {   /* Online: internet play (its state, or that it takes a restart), a room code, the name, names over the Sackboys, how */
-            netStart(); final int dht = ThorBridge.getInt("online_dht", 0); final String code = roomCode(); final int[] st = onlineStatus();
-            final String now = String.format(tr(Lang.LINKED), st == null ? 0 : st[0]) + "  \u00b7  " + tr(netStarted == 0 ? Lang.NET_OFF : st != null && st[1] > 0 ? Lang.NET_READY : Lang.NET_LOOKING);
-            row(c, 0, tr(Lang.INTERNET), dht != netStarted ? tr(Lang.INTERNET_NOTE) : now, null, dht);
+        } else if (page == 0 && tab == 3) {   /* Online: internet play and who is linked, a room code, the name, names over the Sackboys; then
+                                                 * a page for when players don't find each other: the address, a friend's, the router's port, how */
+            final int dht = ThorBridge.getInt("online_dht", 0); final String code = roomCode(); final int[] st = onlineStatus();
+            final boolean fresh = st != null, linked = fresh && st[0] > 0;
+            final String who = linked ? (netWho.isEmpty() ? String.format(tr(Lang.LINKED), st[0]) : String.format(tr(Lang.LINKED_TO), netWho)) : tr(Lang.LINKED_NONE);
+            final String now = who + "  \u00b7  " + tr(dht == 0 ? Lang.NET_OFF : fresh && netDhtOn != 0 && !netPub.isEmpty() ? Lang.NET_READY : Lang.NET_LOOKING);
+            final boolean stuck = dht != 0 && fresh && !linked && netUp > 120;
             if (showHow) k.steps(c, new RectF(tags[1].left, tags[1].top, tags[4].right, tags[4].bottom), tr(Lang.HOW_PLAY), new String[] {tr(Lang.HOW_PLAY_1), tr(Lang.HOW_PLAY_2), tr(Lang.HOW_PLAY_3)});
-            else {
-                row(c, 1, tr(Lang.ROOM), tr(Lang.ROOM_NOTE), code.isEmpty() ? tr(Lang.EVERYONE) : code, -1);
-                final String id = idNow();
-                row(c, 2, tr(Lang.MY_NAME), tr(Lang.MY_NAME_NOTE), !id.equals(idStarted) ? "ntv_" + id : myName.isEmpty() ? "\u2026" : myName, -1);
-                row(c, 3, tr(Lang.NAME_TAGS), tr(Lang.NAME_TAGS_NOTE), null, ThorBridge.getInt("thor_names", 1));
-                row(c, 4, tr(Lang.HOW_ROW), tr(Lang.HOW_ROW_NOTE), "?", -1);
+            if (onlineMore) {
+                row(c, 0, tr(Lang.ADDR), dht != 0 && !netPub.isEmpty() ? tr(Lang.ADDR_NOTE) : tr(Lang.ADDR_NONE), dht != 0 && !netPub.isEmpty() ? netPub : "\u2026", -1);
+                if (!showHow) {
+                    final String fr = friends();
+                    row(c, 1, tr(Lang.FRIEND), tr(Lang.FRIEND_NOTE), fr.isEmpty() ? "\u2014" : fr, -1);
+                    final int up = ThorBridge.getInt("online_upnp", 1);
+                    row(c, 2, tr(Lang.UPNP), dht != 0 && up != 0 && netUpnp == 2 ? tr(Lang.UPNP_OPEN) : dht != 0 && up != 0 && netUpnp == 3 ? tr(Lang.UPNP_NO) : dht != 0 && up != 0 && netUpnp == 1 ? tr(Lang.UPNP_ASKING) : tr(Lang.UPNP_NOTE), null, up);
+                    row(c, 3, tr(Lang.HOW_ROW), tr(Lang.HOW_ROW_NOTE), "?", -1);
+                    row(c, 4, tr(Lang.BACK), "", "\u2039", -1);
+                }
+            } else {
+                row(c, 0, tr(Lang.INTERNET), now, null, dht);
+                if (!showHow) {
+                    row(c, 1, tr(Lang.ROOM), tr(Lang.ROOM_NOTE), code.isEmpty() ? tr(Lang.EVERYONE) : code, -1);
+                    final String id = idNow();
+                    row(c, 2, tr(Lang.MY_NAME), tr(Lang.MY_NAME_NOTE), !id.equals(idStarted) ? "ntv_" + id : myName.isEmpty() ? "\u2026" : myName, -1);
+                    row(c, 3, tr(Lang.NAME_TAGS), tr(Lang.NAME_TAGS_NOTE), null, ThorBridge.getInt("thor_names", 1));
+                    row(c, 4, tr(Lang.MORE_NET), stuck ? tr(Lang.STUCK) : tr(Lang.MORE_NET_NOTE), "\u203a", -1);
+                }
             }
             postInvalidateDelayed(2000);   /* (the links, as the game rewrites them) */
         } else if (page == PAGE_TWEAKS) {   /* Tweaks: what changes the game itself (packs/PCSF00021/hooks.c) */
@@ -537,7 +556,7 @@ public class FeltPadView extends View {
         if (a == MotionEvent.ACTION_DOWN) drawerPress = hit;
         else if (a == MotionEvent.ACTION_UP) {
             if (hit == RESTART && drawerPress == RESTART) restart();
-            else if (hit >= TAB && hit == drawerPress) { tab = hit - TAB; if (community()) { levelsSaid = null; loadLevels(); } }
+            else if (hit >= TAB && hit == drawerPress) { tab = hit - TAB; onlineMore = false; showHow = false; if (community()) { levelsSaid = null; loadLevels(); } }
             else if (hit >= 0 && hit == drawerPress && page == PAGE_LANG) { lang = hit; ThorBridge.setString("game_language", Lang.KEYS[hit]); }
             else if (hit >= 0 && hit == drawerPress && page == PAGE_LOOK) chooseLook(hit);
             else if (hit >= 0 && hit == drawerPress && page == PAGE_TWEAKS) chooseTweak(hit);
@@ -568,13 +587,26 @@ public class FeltPadView extends View {
             case 11: { float s = ThorBridge.getFloat("sharpen", 0.35f); ThorBridge.setFloat("sharpen", s <= 0.01f ? 0.35f : s < 0.5f ? 0.7f : 0f); break; }
             case 12: flip("frame_gen", 0); break;
             case 13: ThorBridge.setFps(!ThorBridge.fps()); break;
-            case 30: showHow = false; flip("online_dht", 0); break;   /* (from the game's next start: the restart button shows) */
-            case 31: if (showHow) showHow = false; else roomKeyboard(K_ROOM); break;
-            case 32: if (showHow) showHow = false; else roomKeyboard(K_NAME); break;
-            case 33: if (showHow) showHow = false; else flip("thor_names", 1); break;
-            case 34: showHow = !showHow; break;
+            case 30: case 31: case 32: case 33: case 34: online(i); break;
         }
     }
+    private void online(int i) {   /* the Online tab's rows (the steps over rows 1-4: a touch anywhere hides them) */
+        if (showHow && i > 0) { showHow = false; return; }
+        if (!onlineMore) switch (i) {
+            case 0: showHow = false; flip("online_dht", 0); break;   /* (at once: the game's discovery reads it every second) */
+            case 1: roomKeyboard(K_ROOM); break;
+            case 2: roomKeyboard(K_NAME); break;
+            case 3: flip("thor_names", 1); break;
+            case 4: onlineMore = true; break;
+        } else switch (i) {
+            case 0: break;
+            case 1: roomKeyboard(K_FRIEND); break;
+            case 2: flip("online_upnp", 1); break;
+            case 3: showHow = true; break;
+            case 4: onlineMore = false; break;
+        }
+    }
+    private static String friends() { String v; try { v = ThorBridge.getString("online_peers", ""); } catch (UnsatisfiedLinkError e) { v = ""; } return v == null ? "" : v; }
     /* the Community page: the first row imports, a level's row exports it, the last (with more than four) turns the page */
     private void chooseLevel(int i) {
         if (i == 0) { levelsSaid = null; saving = false; if (ThorBottom.importLevel != null) { remember(); ThorBottom.levelsChanged = levelsBack; ThorBottom.importLevel.run(); } return; }
@@ -900,16 +932,17 @@ public class FeltPadView extends View {
         {"1234567890", "йцукенгшщзхъ", "фывапролджэё", "ячсмитьбю", ",."},
     };
     private static final String[] KB_PAGE_NAME = {"ABC", "ÀÉ", "?!#", "АБВ"};
-    private boolean numeric() { return kbType == 2 || kbType == 3; }
+    private boolean numeric() { return kbType == 2 || kbType == 3 || kbType == 4; }   /* (4: an address, ours: digits . : ,) */
     private int nextPage() { return kbType == 1 ? (kbPage == 0 ? 2 : 0) : (kbPage + 1) % 4; }
 
     /* the room code (Online tab) typed on the same keyboard: ours, not the game's (no sceImeDialog behind it) */
     private static final int KB_LOCAL = Integer.MAX_VALUE;
     private boolean kbSwallow;
-    private static final int K_ROOM = 0, K_NAME = 1; private int kbFor;
+    private static final int K_ROOM = 0, K_NAME = 1, K_FRIEND = 2; private int kbFor;
     private void roomKeyboard(int what) {
-        kbFor = what; kbSeq = KB_LOCAL; kbType = 1; kbMax = what == K_NAME ? 10 : 16; kbPass = false; kbTitle = tr(what == K_NAME ? Lang.NAME_TYPE : Lang.ROOM_TYPE);
-        kb.setLength(0); kb.append(what == K_NAME ? idNow() : roomCode()); kbPage = 0; kbShift = false; kbBuilt = -1; java.util.Arrays.fill(kbDown, -1); invalidate();
+        kbFor = what; kbSeq = KB_LOCAL; kbType = what == K_FRIEND ? 4 : 1; kbMax = what == K_NAME ? 10 : what == K_FRIEND ? 64 : 16; kbPass = false;
+        kbTitle = tr(what == K_NAME ? Lang.NAME_TYPE : what == K_FRIEND ? Lang.FRIEND_TYPE : Lang.ROOM_TYPE);
+        kb.setLength(0); kb.append(what == K_NAME ? idNow() : what == K_FRIEND ? friends() : roomCode()); kbPage = 0; kbShift = false; kbBuilt = -1; java.util.Arrays.fill(kbDown, -1); invalidate();
     }
     private void imePoll() {
         String s; try { s = ThorBridge.ime(); } catch (UnsatisfiedLinkError e) { return; }
@@ -936,9 +969,9 @@ public class FeltPadView extends View {
         java.util.ArrayList<java.util.ArrayList<Key>> rows = new java.util.ArrayList<>();
         for (int i = 0; i < 5; i++) rows.add(new java.util.ArrayList<>());
         if (numeric()) {
-            String[] n = {"123", "456", "789", kbType == 3 ? "-0," : "-0."};
+            String[] n = {"123", "456", "789", kbType == 4 ? ".0:" : kbType == 3 ? "-0," : "-0."};
             for (int r = 0; r < 4; r++) for (char ch : n[r].toCharArray()) rows.get(r).add(new Key(K_CHAR, String.valueOf(ch), 1));
-            if (kbType == 3) rows.get(3).add(new Key(K_CHAR, ".", 1));
+            if (kbType == 3) rows.get(3).add(new Key(K_CHAR, ".", 1)); else if (kbType == 4) rows.get(3).add(new Key(K_CHAR, ",", 1));
             rows.get(4).add(new Key(K_BACK, "⌫", 1)); rows.get(4).add(new Key(K_CANCEL, null, 1)); rows.get(4).add(new Key(K_OK, "OK", 1));
         } else {
             String[] page = KB_ROWS[kbPage];
@@ -1005,7 +1038,10 @@ public class FeltPadView extends View {
             case K_OK: case K_CANCEL: {
                 boolean ok = q.kind == K_OK;
                 if (kbSeq == KB_LOCAL) {   /* the room code: letters and digits, upper case (server.c reads it the same way) */
-                    if (ok && kbFor == K_NAME) {   /* the name: letters, digits, - and _ (np.c keeps the same), from the game's next start */
+                    if (ok && kbFor == K_FRIEND) {   /* a friend's address: host[:port][,...] (discovery.c live_tick reads it at once) */
+                        StringBuilder v = new StringBuilder(); for (char ch : kb.toString().toCharArray()) if ((ch >= '0' && ch <= '9') || ch == '.' || ch == ':' || ch == ',') v.append(ch);
+                        ThorBridge.setString("online_peers", v.toString());
+                    } else if (ok && kbFor == K_NAME) {   /* the name: letters, digits, - and _ (np.c keeps the same), from the game's next start */
                         StringBuilder v = new StringBuilder(); for (char ch : kb.toString().toCharArray()) if ((Character.isLetterOrDigit(ch) || ch == '-' || ch == '_') && ch < 0x80 && v.length() < 10) v.append(ch);
                         ThorBridge.setString("online_id", v.toString());
                     } else if (ok) { StringBuilder v = new StringBuilder(); for (char ch : kb.toString().toCharArray()) if (Character.isLetterOrDigit(ch) && ch < 0x80) v.append(Character.toUpperCase(ch)); ThorBridge.setString("lbp_room", v.toString()); }

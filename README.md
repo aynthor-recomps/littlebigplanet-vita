@@ -22,6 +22,8 @@
 
 - [Download](#download)
 - [How to install](#how-to-install)
+- [Play online](#play-online): same Wi-Fi or the internet, step by step
+- [New in 2.1](#new-in-21)
 - [New in 2.0.1](#new-in-201)
 - [New in 2.0: play on a Windows PC](#new-in-20-play-on-a-windows-pc)
 - [New in 1.9](#new-in-19)
@@ -171,6 +173,139 @@ The game is in **LittleBigPlanet**, next to your files. Converting again later k
 > [!WARNING]
 > The converted game holds code from your copy: keep it to yourself.
 
+## Play online
+
+Play together with a friend, **in the same house** or **far away**. Thor with Thor, Thor with a Windows PC, or PC with PC: any mix works. There's no account and no sign-in.
+
+**In short:** both open the game → both go to the **Community** planet → one taps **Dive In!** → the other taps **Allow join**. If you're far apart, first turn on **Play over the internet** on both, with the same **Room code**.
+
+Tap a part below to open it.
+
+<a id="online-1"></a>
+<details>
+<summary><b>1. Before you play</b></summary>
+
+<br>
+
+Both players need:
+
+- ✅ **The game open at the same time.** You can't join someone whose game is closed.
+- ✅ **The latest version** of this port, on both.
+- ✅ **At least one level in the Community.** Dive In looks there. Make one on your moon and publish it, or import a friend's `.zip` (settings → **Community**).
+- ✅ **Different names** (settings → **Online** → **Your name**).
+
+**Where the Online settings are**
+
+- 📱 **Thor:** on the bottom screen, tap the **cog**, then **Online**.
+- 🖥️ **PC:** press **F10** (or **Esc**), then **Online**.
+
+Changes there work right away. Only **Your name** needs the game to restart, and a button for that appears.
+
+</details>
+
+<a id="online-2"></a>
+<details>
+<summary><b>2. Same house (same Wi-Fi)</b></summary>
+
+<br>
+
+Nothing to set up. You don't even need the internet.
+
+1. Both devices on **the same Wi-Fi** (a PC on a cable from the same router counts too).
+2. Both open the game and go to the **Community** planet.
+3. One taps **Dive In!**
+4. The other sees *"wishes to join you"* and taps **Allow join**. Do it within 10 seconds, or the game says no by itself.
+5. Done: your friend's Sackboy appears next to yours, with their name above.
+
+Using a PC? The first time, Windows may ask if the game can use the network: click **Allow**.
+
+</details>
+
+<a id="online-3"></a>
+<details>
+<summary><b>3. Far away (over the internet)</b></summary>
+
+<br>
+
+**On both devices**, in the **Online** settings:
+
+1. Turn on **Play over the internet**.
+2. In **Room code**, type the **same word** as your friend. Agree on it by message first. Use something unusual, like `SACKPARTY7`: anyone typing the same word ends up with you.
+
+**Then wait about a minute.** The first line of the Online settings tells you what's going on:
+
+| You see | It means |
+|:--|:--|
+| *internet off* | Play over the internet is off |
+| *looking for players on the internet…* | Starting up. Wait |
+| *open on the internet* | Ready. Waiting for your friend |
+| **Connected to** *(your friend's name)* | You found each other! |
+
+**When it says Connected to your friend**, both go to the **Community** planet, and one taps **Dive In!** like in part 2.
+
+**Nothing after 2 minutes?** Go to part 4.
+
+</details>
+
+<a id="online-4"></a>
+<details>
+<summary><b>4. You can't find each other? Use your addresses</b></summary>
+
+<br>
+
+Sometimes the two games can't find each other by themselves. Then tell the game where your friend is:
+
+1. Your friend opens **Online → Address and router** (Thor) or just **Online** (PC), and sends you what it says under **Your address**. It looks like `203.0.113.7:36581`. On the PC there's a **Copy** button.
+2. You type it in **Friend's address**. On the Thor a keypad opens; on the PC, type it and press Enter.
+3. A few seconds later it should say **Connected to** your friend.
+
+For the best chance, **both** of you type the other's address.
+
+> [!NOTE]
+> An address can change when the router restarts. If an old one stops working, ask for it again.
+
+</details>
+
+<a id="online-5"></a>
+<details>
+<summary><b>5. Still not working? Check these</b></summary>
+
+<br>
+
+| Problem | Try this |
+|:--|:--|
+| Dive In searches forever | Both on the **Community** planet at the same time, and at least one level in your Community |
+| Your friend never shows up | Same **Room code** on both? Both games open **right now**? |
+| *"wishes to join you"*, then nothing | Tap **Allow join** faster (10 seconds) |
+| Same house, but you don't see each other | Both on the **same** Wi-Fi (not one on the guest network). Or turn on **Play over the internet** on both |
+| One of you plays on **mobile data** (4G/5G) | Mobile networks often block this. Play from a Wi-Fi at home if you can |
+| *the router didn't allow it* (next to **Open my router's port by itself**) | Your router doesn't open doors by itself. Often it still works. If not, see the [technical page](docs/ONLINE.md#opening-the-port-yourself) |
+| PC: nobody ever finds you | Windows may be blocking the game. Search the Start menu for **Allow an app through Windows Firewall**, find **LittleBigPlanet**, tick both boxes |
+
+**Still stuck?** Send us both players' logs in a [new issue](https://github.com/aynthor-recomps/littlebigplanet-vita/issues):
+- **Thor:** cog → **Tweaks** → **Crash report** → **Save** (a `.zip` lands in Download).
+- **PC:** **F10** → **Tweaks** → **Crash report** → **Open**, and send the `nativ.log` file.
+
+</details>
+
+How it works inside, ports, and privacy: **[the technical page](docs/ONLINE.md)**.
+
+## New in 2.1
+
+> [!IMPORTANT]
+> **Thor:** install over 2.0, nothing to convert. **Windows PC:** download the [Windows converter](https://github.com/aynthor-recomps/littlebigplanet-vita/releases/latest/download/LittleBigPlanet-Converter-Windows.zip) again and run it: it updates the game and **keeps your saves**.
+
+- 🌐 **Online, much easier** ([how to play online](#play-online)):
+  - Turning on **Play over the internet** works at once, no restart.
+  - It says **who** you're connected to, by name.
+  - **Your address** and **Friend's address**, now on the Thor too (Online → **Address and router**), for when you can't find each other.
+  - **Open my router's port by itself**: the game asks the home router to let your friends in (on by default).
+- 🎮 **Choose your controller** (PC): Controls tab, a card per controller. A guitar or drum kit is no longer taken as player 1, and the controller you press a button on plays.
+- 👆 **Both touches on a controller** (PC): hold **LT** and aim with a stick anywhere on the screen, then **B** touches the front, **A** the back.
+- 🎨 **A new menu** (PC, **F10** or **Esc**): handmade, cardboard and felt, with a **welcome guide** the first time (open it again from the menu) and five **menu sizes**.
+- 🏷️ **`ntv_` before your name is optional** (PC): turn it off and use up to 14 letters.
+- ✨ **PC:** fewer things popping in (effects are prepared while the game loads, as on the Thor), and text boxes drawn another way on Windows to fix ragged edges seen on some NVIDIA cards.
+
 ## New in 2.0.1
 
 - 🛠️ **The Windows converter works again**: 2.0's stopped at the end of every PC build (*sub-compilation of libzigc failed*). Download it again and run it: it carries on where it stopped.
@@ -243,7 +378,7 @@ Tested on the first levels so far. The first visit to a level can have short pau
 |:--|:--|
 | **WASD**, **Space** (✕), **R** (grab), **Q** (L), **Enter** (Start), arrows (D-pad) | As on the Vita. Change any key in the menu: General → Advanced settings |
 | A controller | As on the Vita. **LB / RB** = L / R |
-| **Left mouse button** | The Vita's touch screen |
+| **Left mouse button**, or **LT** + a stick + **B** | The Vita's touch screen |
 | **Right mouse button**, or **Ctrl** + click, or **LT** + a stick + **A** | The rear touch pad |
 | **Shift** + **WASD**, or **RT** + a stick, or a motion controller | The Vita's motion sensor |
 | **Shift + Ctrl**, or **LT + RT** | Shaking the Vita |

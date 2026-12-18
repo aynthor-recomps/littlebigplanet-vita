@@ -74,7 +74,7 @@ inline void words(ImDrawList *dl, ImFont *f, float size, float cx, float y, cons
 	dl->AddText(f, size, ImVec2(x, y + 4 * s), under, t);
 	dl->AddText(f, size, ImVec2(x - b, y), c, t); dl->AddText(f, size, ImVec2(x + b, y), c, t); dl->AddText(f, size, ImVec2(x, y - b), c, t);   /* (a hand's pen is thin: gone over) */
 }
-inline void draw(ImDrawList *dl, ImFont *hand, float w, float h, float t, float a, float done) {
+inline void draw(ImDrawList *dl, ImFont *hand, float w, float h, float t, float a, float done, bool strip = true) {   /* (strip false: no progress -- the computer's menu behind) */
 	if (a <= 0) return;
 	const float s = h / 1080, W = w / s;   /* the stage is 1080 high */
 	const float sky = ease(part(a, 0, 0.5f));
@@ -117,7 +117,7 @@ inline void draw(ImDrawList *dl, ImFont *hand, float w, float h, float t, float 
 		hills(dl, s, layer[i], W, t, lift);
 		dashes(dl, s, layer[i], W, t, lift, 22, 30, 20, 5, col(0xF3E6CF, 0.9f));
 	}
-	{	/* the strip of felt the progress is sewn on, pinned by its two buttons */
+	if (strip) {	/* the strip of felt the progress is sewn on, pinned by its two buttons */
 		const float lift = 420 * (1 - spring(part(a, 0.4f, 1))), x0 = W * 0.5f - 520, x1 = W * 0.5f + 520, y = 1000 + lift;
 		dl->AddRectFilled(ImVec2((x0 - 54) * s, (y - 34) * s), ImVec2((x1 + 60) * s, (y + 46) * s), IM_COL32(0, 0, 0, 60), 40 * s);
 		dl->AddRectFilled(ImVec2((x0 - 60) * s, (y - 42) * s), ImVec2((x1 + 60) * s, (y + 38) * s), col(0xB83E27), 40 * s);
